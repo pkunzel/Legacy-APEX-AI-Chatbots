@@ -757,7 +757,8 @@ create or replace package body cb_agent as
       l_current_summary           cb_chatbots.current_summary%type;
       l_summary_transcript        clob;
       l_new_summary               clob;
-      l_new_summary_sample        varchar2(4000);
+      l_new_summary_sample        varchar2(32767 byte);
+      l_error_message             varchar2(32767 byte);
       l_max_message_id            cb_chatbot_conversations.id%type;
       l_provider                  cb_provider_t;
    begin
@@ -838,6 +839,7 @@ create or replace package body cb_agent as
          p_user_message     => l_summary_transcript
       );
 
+      -- Allow multibyte characters in the sample; retain the full summary as a CLOB.
       l_new_summary_sample := dbms_lob.substr(l_new_summary, 4000, 1);
 
       if l_new_summary is null
@@ -847,9 +849,16 @@ create or replace package body cb_agent as
          l_new_summary_sample,
          '^(Error:|No response received\.|HTTP request failed\.)'
       ) then
+         l_error_message := 'Summary provider did not return usable text: ' || l_new_summary_sample;
+
+         -- Bound only the exception message, removing whole characters to fit its byte limit.
+         while lengthb(l_error_message) > 2048 loop
+            l_error_message := substr(l_error_message, 1, length(l_error_message) - 1);
+         end loop;
+
          raise_application_error(
             -20002,
-            'Summary provider did not return usable text: ' || l_new_summary_sample
+            l_error_message
          );
       end if;
 
