@@ -3,7 +3,7 @@
  * @description Conversation lifecycle API for submitting chat turns, archiving,
  *              or clearing a chatbot's live transcript.
  * @module cb_conversation
- * @dependencies cb_agent, cb_chatbots, cb_chatbot_conversations,
+ * @dependencies cb_agent, cb_agent_util, cb_chatbots, cb_chatbot_conversations,
  *               cb_chatbot_archives, cb_chatbot_images, cb_logs,
  *               APEX_DEBUG
  * @notes The package does not commit. The APEX caller owns the transaction.
@@ -17,15 +17,15 @@ create or replace package cb_conversation as
     *              response for the latest live user message instead.
     * @param p_model_id AI model configuration ID from cb_ai_models.
     * @param p_chatbot_id Chatbot identifier from cb_chatbots.
-    * @param p_user_message New user message, or null/blank to regenerate.
-    * @param p_recall_message_count Number of summarized messages to recall.
+    * @param p_user_message Complete CLOB user message, or null/blank to regenerate.
+    * @param p_recall_message_count Number of summarized messages to recall. Default: 14.
     * @param p_max_tokens Optional provider response token limit.
     */
    procedure submit_turn (
       p_model_id             in cb_ai_models.id%type,
       p_chatbot_id           in cb_chatbots.id%type,
       p_user_message         in cb_chatbot_conversations.message%type default null,
-      p_recall_message_count in number default 14,
+      p_recall_message_count in number default cb_agent_util.gc_recall_message_count,
       p_max_tokens           in number default null
    );
 

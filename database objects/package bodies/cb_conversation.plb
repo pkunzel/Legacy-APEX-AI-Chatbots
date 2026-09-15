@@ -3,7 +3,7 @@
  * @description Conversation lifecycle implementation for submitting chat turns,
  *              archiving, and clearing actions.
  * @module cb_conversation
- * @dependencies cb_agent, cb_chatbots, cb_chatbot_conversations,
+ * @dependencies cb_agent, cb_agent_util, cb_chatbots, cb_chatbot_conversations,
  *               cb_chatbot_archives, cb_chatbot_images, cb_logs,
  *               APEX_DEBUG, DBMS_LOB,
  *               DBMS_UTILITY
@@ -30,7 +30,9 @@ create or replace package body cb_conversation as
        where id = p_chatbot_id;
    exception
       when no_data_found then
-         raise_application_error(-20001, 'Chatbot not found: ' || p_chatbot_id);
+         raise_application_error(-20001, cb_agent_util.format_error_message(
+            to_clob('') || 'Chatbot not found: ' || p_chatbot_id
+         ));
    end validate_chatbot;
 
    /**
@@ -54,7 +56,7 @@ create or replace package body cb_conversation as
     * @description Returns whether text contains at least one non-whitespace character.
     */
    function is_nonblank (
-      p_message in varchar2
+      p_message in clob
    ) return boolean is
    begin
       return p_message is not null
@@ -133,7 +135,7 @@ create or replace package body cb_conversation as
          p_max_tokens           => p_max_tokens
       );
 
-      l_assistant_message := dbms_lob.substr(l_reply, 8000, 1);
+      l_assistant_message := l_reply;
 
       insert into cb_chatbot_conversations (
          chatbot_id,
@@ -150,7 +152,7 @@ create or replace package body cb_conversation as
       p_model_id             in cb_ai_models.id%type,
       p_chatbot_id           in cb_chatbots.id%type,
       p_user_message         in cb_chatbot_conversations.message%type default null,
-      p_recall_message_count in number default 14,
+      p_recall_message_count in number default cb_agent_util.gc_recall_message_count,
       p_max_tokens           in number default null
    ) is
       l_user_message_id cb_chatbot_conversations.id%type;
@@ -319,7 +321,9 @@ create or replace package body cb_conversation as
       );
    exception
       when no_data_found then
-         raise_application_error(-20001, 'Chatbot not found: ' || p_id_chat_bot);
+         raise_application_error(-20001, cb_agent_util.format_error_message(
+            to_clob('') || 'Chatbot not found: ' || p_id_chat_bot
+         ));
       when others then
          apex_debug.error(
             'Unexpected error in cb_conversation.archive_chat: '

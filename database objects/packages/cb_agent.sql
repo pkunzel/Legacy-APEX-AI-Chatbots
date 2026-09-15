@@ -29,7 +29,7 @@ create or replace package cb_agent as
     * @param p_model Provider model identifier.
     * @param p_bot_id Chatbot identifier from cb_chatbots.
     * @param p_current_message_id Current saved user-message row from cb_chatbot_conversations.
-    * @param p_recall_message_count Number of older summarized messages to recall through conversation memory.
+    * @param p_recall_message_count Number of older summarized messages to recall through conversation memory. Default: 14.
     * @param p_max_tokens Optional maximum response tokens. Defaults by signature type.
     * @returns CLOB containing assistant text or provider response parse diagnostics.
     *          Chat responses longer than CB_CHATBOT_CONVERSATIONS.MESSAGE are
@@ -42,7 +42,7 @@ create or replace package cb_agent as
       p_model                in varchar2,
       p_bot_id               in number,
       p_current_message_id   in number,
-      p_recall_message_count in number default 14,
+      p_recall_message_count in number default cb_agent_util.gc_recall_message_count,
       p_max_tokens           in number default null
    ) return clob;
 
@@ -53,7 +53,7 @@ create or replace package cb_agent as
     * @param p_model_id AI model configuration ID from cb_ai_models.
     * @param p_bot_id Chatbot identifier from cb_chatbots.
     * @param p_current_message_id Current saved user-message row from cb_chatbot_conversations.
-    * @param p_recall_message_count Number of older summarized messages to recall through conversation memory.
+    * @param p_recall_message_count Number of older summarized messages to recall through conversation memory. Default: 14.
     * @param p_max_tokens Optional maximum response tokens. Overrides cb_ai_models.max_tokens when provided.
     * @returns CLOB containing assistant text or provider response parse diagnostics.
     *          Chat responses longer than CB_CHATBOT_CONVERSATIONS.MESSAGE are
@@ -63,7 +63,7 @@ create or replace package cb_agent as
       p_model_id             in number,
       p_bot_id               in number,
       p_current_message_id   in number,
-      p_recall_message_count in number default 10,
+      p_recall_message_count in number default cb_agent_util.gc_recall_message_count,
       p_max_tokens           in number default null
    ) return clob;
 

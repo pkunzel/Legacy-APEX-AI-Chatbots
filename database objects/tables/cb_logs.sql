@@ -1,3 +1,10 @@
+/**
+ * @file cb_logs.sql
+ * @description Defines cb_logs for the chatbot POC.
+ * @module cb_logs
+ * @dependencies Oracle Database
+ * @notes Installation DDL; preserve existing data when upgrading.
+ */
 create table "CB_LOGS" (
    "CHATBOT_ID" number
       annotations ( "DESCRIPTION" 'Chatbot related to this log entry, when available.',"DISPLAY" 'Chatbot ID' ),

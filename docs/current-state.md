@@ -14,8 +14,8 @@ when generating future replies.
 ## Phase 1 Scope
 
 - Raw provider credentials may be stored in `CB_AI_MODELS`.
-- APEX application exports are not kept here yet because the target OCI
-  environment is limited to APEX 24.2.
+- APEX application exports are maintained separately and are not kept here.
+  The target is APEX 26.1.
 - The application layer owns screen flow, page items, button behavior, and
   model selection. `CB_CONVERSATION.submit_turn` owns the user-message,
   response-generation, and assistant-message persistence workflow. Image
@@ -23,8 +23,8 @@ when generating future replies.
 - Vector embeddings are saved in `MESSAGE_EMBEDDING` as `vector(384, float32)`
   and used for memory recall, but no vector index is required yet.
 - Chatbot-owned images have text-definition embeddings in
-  `IMAGE_DEFINITION_EMBEDDING`. The latest assistant reply can select the
-  closest image for display through cosine vector distance.
+  `IMAGE_DEFINITION_EMBEDDING`. An assistant reply's extracted image-search
+  term selects the closest image for display through cosine vector distance.
 - Multiple end users and multiple conversation threads per bot are out of scope.
   `CHATBOT_ID` represents one conversation thread per bot for this POC.
 - System instructions live only in `CB_CHATBOTS.PROMPT`; system messages are not
@@ -46,7 +46,7 @@ when generating future replies.
   prompt into one `CB_CHATBOT_ARCHIVES` row without changing the live
   conversation.
 - An APEX BLOB item can display the image semantically closest to the latest
-  assistant response, with `CB_CHATBOTS.IMAGE` as its fallback.
+  available assistant image-search term; lookup failure or no match returns null.
 
 ## Runtime Chat Flow
 
@@ -71,18 +71,16 @@ when generating future replies.
    metadata for the latest assistant message.
 10. On page render or image-region refresh, an APEX BLOB item can call
    `CB_CONVERSATION.get_current_image_blob(:PXX_CHATBOT_ID)`. The function
-   uses the latest assistant-message embedding and cosine shorthand (`<=>`) to
+   uses the newest assistant row having an image-search-term embedding and cosine shorthand (`<=>`) to
    select the closest `CB_CHATBOT_IMAGES` definition for that chatbot.
-   Missing embeddings, no matching image, and lookup errors fall back to
-   `CB_CHATBOTS.IMAGE`.
+   No eligible embedding, no matching image, and lookup errors return null.
 
 `CB_AGENT.get_text_response` does not insert the assistant reply. Neither it,
 `CB_AGENT.populate_latest_image_definition`, nor `CB_CONVERSATION.submit_turn`
 commits; transaction boundaries belong to the caller.
 
-Chat responses are expected to fit in `CB_CHATBOT_CONVERSATIONS.MESSAGE`, which
-is `VARCHAR2(8000 CHAR)`. `CB_AGENT.get_text_response` logs and raises an error
-when a chat response exceeds that limit. Summary text remains `CLOB`-based.
+Conversation messages, provider text, recall JSON, transcripts, and archives use
+CLOB throughout. Embedding and provider model limits are separate from storage.
 
 ## Retrieval Design
 
@@ -90,6 +88,18 @@ when a chat response exceeds that limit. Summary text remains `CLOB`-based.
 of raw user text. The current user message remains part of the unsummarized
 transcript, and the ID is used to load its embedding for conversation memory
 recall.
+
+`CB_MEMORY.get_recalled_messages` returns a CLOB containing a JSON array of
+`role`/`content` objects, or null when no messages are recalled. It uses
+`CB_AGENT_UTIL.append_message` to preserve speaker roles and JSON escaping.
+Selection still uses cosine similarity and the requested message limit; the
+selected messages are then presented in ID order.
+
+`CB_AGENT` prefixes that array with attribution guidance inside retrieved
+context. Recalled messages are historical evidence with possible gaps, and
+assistant statements do not establish user agreement or confirmation. Both
+adapters receive this section as text; recalled objects remain separate from
+the live message array. Claude keeps this section uncached.
 
 Provider context is assembled semantically in this order:
 
@@ -128,7 +138,7 @@ latest `p_keep_latest_message_count` unsummarized rows in live history.
 Eligibility is based on `ID` order, regardless of role.
 
 The summary call uses the same provider abstraction as chat. It loads
-`CB_CHATBOTS.SUMMARY_PROMPT`, falls back to a default summary prompt when blank,
+`CB_CHATBOTS.SUMMARY_PROMPT`, raises an error when the summary prompt is blank,
 sends the eligible transcript as a single user message, appends the raw model
 response to `CB_CHATBOTS.CURRENT_SUMMARY` without separators or timestamps, and
 sets `IS_SUMMARIZED = 'Y'` plus `SUMMARIZED_DATE = SYSDATE` for the included
@@ -150,14 +160,14 @@ boundaries.
 | Provider strategy | Novita remains OpenAI-compatible because the project maps web-service signatures, not individual providers. |
 | Credentials | `CB_AI_MODELS.API_KEY` stores the raw provider secret for now. `CB_AGENT` formats provider-specific request headers at runtime. |
 | Embeddings | Generated by `CB_MEMORY` through `APEX_AI.GET_VECTOR_EMBEDDINGS` using service static ID `db_onnx_model`, then stored as `vector(384, float32)`. |
-| Message storage | Conversation `MESSAGE` is capped at `VARCHAR2(8000 CHAR)` for POC simplicity. Chat responses over this limit are logged and rejected. |
+| Message storage | Conversation `MESSAGE` is CLOB, with no application character cap or silent truncation. |
 | Message vectorization | Every message role is vectorized, including user and assistant rows. |
 | Embedding failures | Embedding failures are logged to `CB_LOGS` and do not block conversation message DML. |
 | Update behavior | Updating a message updates its vector through the trigger. It does not call the LLM or create another assistant response. |
 | Assistant persistence | `CB_CONVERSATION.submit_turn` inserts the assistant message after `CB_AGENT.get_text_response`; `CB_AGENT.populate_latest_image_definition` later updates the latest assistant row's image metadata. |
 | Archive behavior | `CB_CONVERSATION.archive_chat` snapshots the whole transcript as JSON plus the chatbot metadata, running summary, and summary prompt in `CB_CHATBOT_ARCHIVES`; it does not delete messages or clear the running summary. |
 | Clear behavior | `CB_CONVERSATION.clear_conversation` separately deletes live messages and clears `CURRENT_SUMMARY`; it does not archive first. |
-| Chatbot image display | `CB_CONVERSATION.get_current_image_blob` compares the latest assistant embedding to same-chatbot image-definition embeddings with cosine shorthand (`<=>`). It returns `CB_CHATBOTS.IMAGE` when no semantic image can be returned. |
+| Chatbot image display | `CB_CONVERSATION.get_current_image_blob` uses the newest assistant row with a non-null image-search-term embedding and same-chatbot image-definition embeddings. No match or lookup error returns null. |
 | Conversation memory input | Memory recall uses the saved/current message embedding provided through `p_current_message_id`. |
 | Conversation memory source | Memory recall retrieves only summarized rows, while all unsummarized rows stay in live history. |
 | Summary ownership | `CB_AGENT.create_summary` owns summary creation because it is not an ordinary page DML process. |

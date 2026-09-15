@@ -13,15 +13,13 @@
   rollback behavior and summary reset. Archive must remain non-destructive.
 - Test `CB_CONVERSATION.submit_turn` for new-message, blank-message response,
   and provider-error rollback behavior.
-- Test semantic image selection with a missing assistant embedding, no image
-  definitions, and a missing chatbot display image; each case should yield the
-  defined fallback or null without breaking page rendering.
+- Test semantic image selection with no eligible image-search-term embedding and no image definitions; lookup should return null without breaking page rendering.
 - Add a minimal smoke-test script for the current Phase 1 flow when the package APIs settle.
 
 ## Known Risks
 
 - `CB_AI_MODELS.API_KEY` stores raw provider secrets. This is accepted for Phase 1 but is not production-ready.
-- Conversation `MESSAGE` is `VARCHAR2(8000 CHAR)`. Chat responses over this limit are logged and rejected; summaries remain `CLOB`.
+- Conversation `MESSAGE` is CLOB. Model input limits still apply; messages are not silently truncated to fit embedding or generation models.
 - Every message insert or update calls the embedding service through a row-level trigger. Bulk message repair or imports may be slow.
 - No vector index exists yet, so summarized-memory recall is acceptable only for POC-scale data.
 - No image-definition vector index exists yet. The semantic image lookup filters
@@ -36,7 +34,7 @@
   is `vector(384, float32)`, the APEX AI service static ID is `db_onnx_model`,
   and `CB_MEMORY.embed_message` owns embedding failure logging.
 - The latest non-blocking log design is: `CB_LOGS` has no FK, indexes, or PK and
-  currently stores embedding failures only.
+  stores embedding, image-enrichment, and image-selection failures.
 - The next likely validation step is to compile the changed packages in the
   cloud schema and inspect `USER_ERRORS` for `CB_MEMORY` and
   `CB_CHATBOT_CONVERSATIONS_BIU`.
@@ -51,3 +49,13 @@
 ## Open Decisions
 
 - Should constraints and indexes follow a stricter naming convention?
+
+## Retained CB_LOGS design
+
+`CB_LOGS` has no primary key. This is an existing POC decision retained explicitly for this implementation, although it conflicts with the newer project standard requiring an identity `ID` primary key on every table. There is no established technical requirement for omitting the key; nonblocking logging does not require its absence. The table definition is unchanged apart from its source header.
+
+## APEX follow-up
+
+The user will check the application reference to `get_chatbot_image` later. In this repository it is private inside `CB_CONVERSATION`, and cannot be called externally as that package member. It has not been exposed, removed, or changed. Whether APEX calls a different function or deployed implementation remains unverified.
+
+Database compilation, migration execution, embedding checks, and APEX validation are owned by the user. See [deployment and verification](clob-deployment.md).

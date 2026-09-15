@@ -1,6 +1,6 @@
 # Legacy AI Chatbots
 
-Oracle Database and APEX-oriented chatbot proof of concept for a single APEX application for applications unable to run APEX 26.1
+Oracle Database chatbot proof of concept for a single APEX 26.1 application.
 
 The project stores:
 
@@ -29,8 +29,8 @@ The current design is intentionally provider-neutral:
 7. A later APEX Ajax call invokes `CB_AGENT.populate_latest_image_definition`
    to derive and save image-search metadata for the latest assistant message.
 8. An APEX BLOB item can retrieve the image whose definition is closest to the
-   latest assistant reply through `CB_CONVERSATION.get_current_image_blob`.
-   It falls back to the chatbot display image.
+   newest assistant row with an image-search-term embedding through
+   `CB_CONVERSATION.get_current_image_blob`. No match or lookup failure returns null.
 9. `CB_AGENT.create_summary` summarizes older conversation rows and appends the raw summary to `CB_CHATBOTS.CURRENT_SUMMARY`.
 
 ## Repository Layout
@@ -48,6 +48,8 @@ Key objects:
 
 | Object | Purpose |
 | --- | --- |
+| `CB_CONFIG` | Stores application-wide image visibility and default-avatar configuration. |
+| `CB_LOGS` | Stores POC diagnostics within the caller transaction. |
 | `CB_CHATBOTS` | Stores chatbot definitions, display image metadata, prompts, welcome text, and running summary text. |
 | `CB_CHATBOT_IMAGES` | Stores chatbot-owned images, image definitions, and definition embeddings for searchable product context. |
 | `CB_AI_MODELS` | Stores provider URL, API key, model name, signature type, and optional default token limit. |
@@ -77,6 +79,11 @@ request context in this order:
 3. `CB_CHATBOTS.CURRENT_SUMMARY`, when present
 4. recalled summarized messages
 5. live unsummarized conversation rows
+
+Recalled memory preserves each stored speaker role as a `role`/`content` JSON
+object. The closest summarized messages are selected by similarity, then shown
+in ID order. Attribution guidance identifies these as historical evidence with
+possible gaps; an assistant proposal does not establish user acceptance.
 
 `CB_AGENT` passes the first four items to provider adapters as one structured,
 provider-neutral system-context JSON object. OpenAI-compatible adapters flatten
@@ -138,7 +145,7 @@ The embedding helper uses the APEX AI service static ID `db_onnx_model`.
 - The project is scoped to one chatbot proof of concept for one APEX application.
 - `CB_AGENT` does not insert assistant messages directly; `CB_CONVERSATION.submit_turn` owns chat-turn persistence. `CB_AGENT.populate_latest_image_definition` later enriches the latest assistant row with image metadata.
 - Archive and clear are intentionally separate operations: archiving is non-destructive.
-- Semantic image selection compares the latest assistant reply with image-definition embeddings using cosine distance; it falls back to `CB_CHATBOTS.IMAGE`.
+- Semantic image selection compares the newest available assistant image-search-term embedding with image-definition embeddings using cosine distance; no match or lookup failure returns null.
 - Conversation memory is based on summarized rows only.
 - Message embeddings are maintained by trigger, not by the provider adapters.
 - `CB_AI_MODELS.API_KEY` stores the raw secret, and the packages format provider-specific headers at runtime.
@@ -154,4 +161,8 @@ The embedding helper uses the APEX AI service static ID `db_onnx_model`.
 
 ## Project Map
 
-For a deeper object-by-object breakdown, see [database objects/PROJECT_MAP.md](database%20objects/PROJECT_MAP.md).
+For a deeper object-by-object breakdown, see [PROJECT_MAP.md](PROJECT_MAP.md).
+
+See [CLOB deployment and verification](docs/clob-deployment.md) for the existing-installation migration, APEX changes, and validation steps.
+
+All recall entry points default to 14 messages through `CB_AGENT_UTIL.gc_recall_message_count`. Summary retention remains 10 recent messages. A blank summary prompt raises an error.

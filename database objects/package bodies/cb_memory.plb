@@ -2,7 +2,7 @@
  * @file cb_memory.plb
  * @description Conversation memory package body for semantic recall of summarized messages.
  * @module cb_memory
- * @dependencies cb_chatbot_conversations, cb_logs, APEX_AI, APEX_DEBUG,
+ * @dependencies cb_chatbot_conversations, cb_logs, cb_agent_util, APEX_AI, APEX_DEBUG,
  *               DBMS_UTILITY
  * @notes Embedding failures are logged and returned as null so callers can
  *        continue without semantic recall.
@@ -41,9 +41,9 @@ create or replace package body cb_memory as
     * @description Normalizes message text accepted by APEX_AI.
     */
    function get_embedding_text (
-      p_message in varchar2
-   ) return varchar2 is
-      l_message varchar2(4000);
+      p_message in clob
+   ) return clob is
+      l_message clob;
    begin
       if p_message is null then
          return null;
@@ -63,11 +63,11 @@ create or replace package body cb_memory as
     * @description Generates an embedding using the configured APEX AI service.
     */
    function embed_message (
-      p_message           in varchar2,
+      p_message           in clob,
       p_service_static_id in varchar2 default gc_embedding_service_static_id,
       p_chatbot_id        in number default null
    ) return cb_chatbot_conversations.message_embedding%type is
-      l_message   varchar2(4000);
+      l_message   clob;
       l_embedding cb_chatbot_conversations.message_embedding%type;
    begin
       if p_service_static_id is null then
@@ -102,35 +102,16 @@ create or replace package body cb_memory as
    end embed_message;
 
    /**
-    * @procedure append_recalled_message
-    * @description Appends one plain-text recalled message to the returned memory context.
-    */
-   procedure append_recalled_message (
-      p_context in out nocopy clob,
-      p_message in varchar2
-   ) is
-   begin
-      if p_message is null then
-         return;
-      end if;
-
-      if p_context is null then
-         p_context := p_message;
-      else
-         p_context := p_context || chr(10) || p_message;
-      end if;
-   end append_recalled_message;
-
-   /**
     * @function get_recalled_messages
-    * @description Returns summarized conversation messages relevant to the query embedding.
+    * @description Selects relevant summarized messages by similarity and returns
+    *              role/content JSON in ID order, preserving speaker attribution.
     */
    function get_recalled_messages (
       p_bot_id          in number,
       p_query_embedding in vector,
-      p_max_messages    in number default 10
+      p_max_messages    in number default cb_agent_util.gc_recall_message_count
    ) return clob is
-      l_context clob;
+      l_messages json_array_t := json_array_t();
    begin
       if p_bot_id is null then
          raise_application_error(-20001, 'Chatbot ID cannot be null');
@@ -141,28 +122,39 @@ create or replace package body cb_memory as
       end if;
 
       for rec in (
-         select message
+         select role,
+                message
            from (
-              select id,
-                     message,
-                     vector_distance(message_embedding, p_query_embedding, cosine) distance
-                from cb_chatbot_conversations
-               where chatbot_id = p_bot_id
-                 and is_summarized = 'Y'
-                 and message is not null
-                 and message_embedding is not null
-               order by distance, id desc
+              select id, role, message
+                from (
+                   select id,
+                          role,
+                          message,
+                          vector_distance(message_embedding, p_query_embedding, cosine) distance
+                     from cb_chatbot_conversations
+                    where chatbot_id = p_bot_id
+                      and is_summarized = 'Y'
+                      and message is not null
+                      and message_embedding is not null
+                    order by distance, id desc
+                )
+               where rownum <= p_max_messages
            )
-          where rownum <= p_max_messages
+          order by id
       )
       loop
-         append_recalled_message(
-            p_context => l_context,
-            p_message => rec.message
+         l_messages := cb_agent_util.append_message(
+            p_messages => l_messages,
+            p_role     => rec.role,
+            p_message  => rec.message
          );
       end loop;
 
-      return l_context;
+      if l_messages.get_size() = 0 then
+         return null;
+      end if;
+
+      return l_messages.to_clob();
    exception
       when others then
          apex_debug.error(

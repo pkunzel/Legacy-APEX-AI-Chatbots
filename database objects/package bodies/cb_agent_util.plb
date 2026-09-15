@@ -11,6 +11,20 @@ create or replace package body cb_agent_util as
    gc_content_type constant varchar2(50) := 'application/json';
 
    /**
+    * @function format_error_message
+    * @description Returns a character-complete prefix within the exception byte limit.
+    */
+   function format_error_message(p_message in clob) return varchar2 is
+      l_message varchar2(32767 byte);
+   begin
+      l_message := dbms_lob.substr(p_message, 2048, 1);
+      while lengthb(l_message) > 2048 loop
+         l_message := substr(l_message, 1, length(l_message) - 1);
+      end loop;
+      return l_message;
+   end format_error_message;
+
+   /**
     * @function has_text
     * @description Returns whether a CLOB contains at least one non-whitespace character.
     */
@@ -19,7 +33,7 @@ create or replace package body cb_agent_util as
    ) return boolean is
    begin
       return p_value is not null
-         and regexp_like(dbms_lob.substr(p_value, 32767, 1), '[^[:space:]]');
+         and regexp_like(p_value, '[^[:space:]]');
    end has_text;
 
    /**
@@ -87,16 +101,20 @@ create or replace package body cb_agent_util as
    end validate_provider_inputs;
 
    /**
-    * @procedure append_message
+    * @function append_message
     * @description Appends a role/content JSON object to a message array.
     */
-   procedure append_message (
-      p_messages in out nocopy json_array_t,
+   function append_message (
+      p_messages in json_array_t,
       p_role     in varchar2,
       p_message  in clob
-   ) is
+   ) return json_array_t is
+      l_result json_array_t;
       l_message_json clob;
    begin
+      if p_messages is not null then
+         l_result := treat(p_messages.clone() as json_array_t);
+      end if;
       select json_object(
                 'role' value p_role,
                 'content' value p_message
@@ -105,24 +123,30 @@ create or replace package body cb_agent_util as
         into l_message_json
         from dual;
 
-      p_messages.append(json_object_t(l_message_json));
+      l_result.append(json_object_t(l_message_json));
+      return l_result;
    end append_message;
 
    /**
-    * @procedure append_array
+    * @function append_array
     * @description Appends all objects from one JSON array to another.
     */
-   procedure append_array (
-      p_target in out nocopy json_array_t,
+   function append_array (
+      p_target in json_array_t,
       p_source in json_array_t
-   ) is
+   ) return json_array_t is
+      l_result json_array_t;
    begin
+      if p_target is not null then
+         l_result := treat(p_target.clone() as json_array_t);
+      end if;
       if p_source is not null
       and p_source.get_size > 0 then
          for i in 0 .. p_source.get_size - 1 loop
-            p_target.append(json_object_t(p_source.get(i)));
+            l_result.append(json_object_t(p_source.get(i)));
          end loop;
       end if;
+      return l_result;
    end append_array;
 
    /**
@@ -152,15 +176,14 @@ create or replace package body cb_agent_util as
             || '. Request payload was not created: '
             || dbms_utility.format_error_stack
          );
-         raise_application_error(
-            -20003,
-            'Invalid conversation JSON passed to '
+         raise_application_error(-20003, format_error_message(
+            to_clob('') || 'Invalid conversation JSON passed to '
             || p_package_name
             || '.'
             || p_context
             || ': '
             || sqlerrm
-         );
+         ));
    end parse_message_array;
 
    /**
@@ -208,13 +231,12 @@ create or replace package body cb_agent_util as
             || '. Request payload was not created: '
             || dbms_utility.format_error_stack
          );
-         raise_application_error(
-            -20003,
-            'Invalid system-context JSON passed to '
+         raise_application_error(-20003, format_error_message(
+            to_clob('') || 'Invalid system-context JSON passed to '
             || p_package_name
             || ': '
             || sqlerrm
-         );
+         ));
    end parse_system_context;
 
    /**
@@ -320,14 +342,13 @@ create or replace package body cb_agent_util as
       l_status_code := apex_web_service.g_status_code;
 
       if l_status_code >= 400 then
-         raise_application_error(
-            -20002,
-            p_provider_name
+         raise_application_error(-20002, format_error_message(
+            to_clob('') || p_provider_name
             || ' API request failed with status '
             || l_status_code
             || ': '
-            || dbms_lob.substr(l_clob_response, 4000, 1)
-         );
+            || l_clob_response
+         ));
       end if;
 
       return l_clob_response;

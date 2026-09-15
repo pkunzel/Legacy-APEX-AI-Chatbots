@@ -8,6 +8,19 @@
  */
 create or replace package cb_agent_util as
 
+   /** @constant gc_recall_message_count
+    * @description Default recalled-message count for every recall entry point.
+    */
+   gc_recall_message_count constant pls_integer := 14;
+
+   /**
+    * @function format_error_message
+    * @description Bounds diagnostic text to 2048 bytes without splitting characters.
+    * @param p_message Complete diagnostic text; null remains null.
+    * @returns VARCHAR2 containing the longest prefix fitting the exception limit.
+    */
+   function format_error_message(p_message in clob) return varchar2;
+
    /**
     * @constant gc_context_instructions
     * @description JSON key for stable chatbot instructions.
@@ -46,28 +59,30 @@ create or replace package cb_agent_util as
    );
 
     /**
-    * @procedure append_message
+    * @function append_message
     * @description Appends a role/content JSON object to a message array.
     * @param p_messages JSON message array to extend.
     * @param p_role Conversation role for the appended message.
     * @param p_message Message content for the appended object.
+    * @returns Resulting JSON array; the input array is not modified.
     */
-   procedure append_message (
-      p_messages in out nocopy json_array_t,
+   function append_message (
+      p_messages in json_array_t,
       p_role     in varchar2,
       p_message  in clob
-   );
+   ) return json_array_t;
 
     /**
-    * @procedure append_array
+    * @function append_array
     * @description Appends all objects from one JSON array to another.
     * @param p_target JSON array to extend.
     * @param p_source JSON array whose objects are appended.
+    * @returns Resulting JSON array; the input array is not modified.
     */
-   procedure append_array (
-      p_target in out nocopy json_array_t,
+   function append_array (
+      p_target in json_array_t,
       p_source in json_array_t
-   );
+   ) return json_array_t;
 
     /**
     * @function parse_message_array

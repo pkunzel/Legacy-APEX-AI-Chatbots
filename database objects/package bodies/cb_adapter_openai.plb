@@ -33,7 +33,7 @@ create or replace package body cb_adapter_openai as
       l_system_prompt := cb_agent_util.flatten_system_context(p_system_context);
 
       if l_system_prompt is not null then
-         cb_agent_util.append_message(
+         l_messages := cb_agent_util.append_message(
             p_messages => l_messages,
             p_role     => 'system',
             p_message  => l_system_prompt
@@ -46,14 +46,14 @@ create or replace package body cb_adapter_openai as
          p_package_name => 'cb_adapter_openai'
       );
 
-      cb_agent_util.append_array(
+      l_messages := cb_agent_util.append_array(
          p_target => l_messages,
          p_source => l_history
       );
 
       if p_user_message is not null
-      and regexp_like(dbms_lob.substr(p_user_message, 32767, 1), '[^[:space:]]') then
-         cb_agent_util.append_message(
+      and regexp_like(p_user_message, '[^[:space:]]') then
+         l_messages := cb_agent_util.append_message(
             p_messages => l_messages,
             p_role     => 'user',
             p_message  => p_user_message
@@ -123,7 +123,7 @@ create or replace package body cb_adapter_openai as
                );
             end if;
 
-            l_assistant_response := l_message_json_obj.get_string('content');
+            l_assistant_response := l_message_json_obj.get_clob('content');
 
             if l_assistant_response is null then
                return get_response_diagnostic(

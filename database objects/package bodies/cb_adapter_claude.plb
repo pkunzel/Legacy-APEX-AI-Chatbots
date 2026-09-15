@@ -24,7 +24,7 @@ create or replace package body cb_adapter_claude as
    ) return boolean is
    begin
       return p_value is not null
-         and regexp_like(dbms_lob.substr(p_value, 32767, 1), '[^[:space:]]');
+         and regexp_like(p_value, '[^[:space:]]');
    end has_text;
 
    /**
@@ -62,18 +62,22 @@ create or replace package body cb_adapter_claude as
    end get_system_block_text;
 
    /**
-    * @procedure append_system_block
+    * @function append_system_block
     * @description Appends one nonblank Anthropic text system block.
     */
-   procedure append_system_block (
-      p_system_blocks in out nocopy json_array_t,
+   function append_system_block (
+      p_system_blocks in json_array_t,
       p_text          in clob,
       p_cache_yn      in boolean
-   ) is
+   ) return json_array_t is
+      l_result json_array_t;
       l_system_block clob;
    begin
+      if p_system_blocks is not null then
+         l_result := treat(p_system_blocks.clone() as json_array_t);
+      end if;
       if not has_text(p_text) then
-         return;
+         return l_result;
       end if;
 
       if p_cache_yn then
@@ -95,7 +99,8 @@ create or replace package body cb_adapter_claude as
            from dual;
       end if;
 
-      p_system_blocks.append(json_object_t(l_system_block));
+      l_result.append(json_object_t(l_system_block));
+      return l_result;
    end append_system_block;
 
    /**
@@ -141,17 +146,17 @@ create or replace package body cb_adapter_claude as
          and not has_text(l_global_context);
       l_cache_global_yn := has_text(l_global_context);
 
-      append_system_block(
+      l_system_blocks := append_system_block(
          p_system_blocks => l_system_blocks,
          p_text          => get_system_block_text(null, l_instructions),
          p_cache_yn      => l_cache_instructions_yn
       );
-      append_system_block(
+      l_system_blocks := append_system_block(
          p_system_blocks => l_system_blocks,
          p_text          => get_system_block_text('Global context', l_global_context),
          p_cache_yn      => l_cache_global_yn
       );
-      append_system_block(
+      l_system_blocks := append_system_block(
          p_system_blocks => l_system_blocks,
          p_text          => get_system_block_text(
                               'Conversation summary',
@@ -159,7 +164,7 @@ create or replace package body cb_adapter_claude as
                            ),
          p_cache_yn      => has_text(l_conversation_summary)
       );
-      append_system_block(
+      l_system_blocks := append_system_block(
          p_system_blocks => l_system_blocks,
          p_text          => get_system_block_text(
                               'Recalled conversation memory',
@@ -249,14 +254,14 @@ create or replace package body cb_adapter_claude as
          p_package_name => 'cb_adapter_claude'
       );
 
-      cb_agent_util.append_array(
+      l_messages := cb_agent_util.append_array(
          p_target => l_messages,
          p_source => l_history
       );
 
       if p_user_message is not null
-      and regexp_like(dbms_lob.substr(p_user_message, 32767, 1), '[^[:space:]]') then
-         cb_agent_util.append_message(
+      and regexp_like(p_user_message, '[^[:space:]]') then
+         l_messages := cb_agent_util.append_message(
             p_messages => l_messages,
             p_role     => 'user',
             p_message  => p_user_message
@@ -311,7 +316,7 @@ create or replace package body cb_adapter_claude as
                );
 
                if l_message_json_obj.get_string('type') = 'text' then
-                  l_assistant_text := l_message_json_obj.get_string('text');
+                  l_assistant_text := l_message_json_obj.get_clob('text');
                   exit;
                end if;
             end loop;
