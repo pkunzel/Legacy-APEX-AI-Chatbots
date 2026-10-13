@@ -66,10 +66,14 @@ when generating future replies.
 7. `CB_AGENT` creates a provider subtype and returns the assistant text.
 8. `CB_CONVERSATION` saves the assistant reply to `CB_CHATBOT_CONVERSATIONS`
    without image-search metadata.
-9. A separate APEX Ajax call invokes
+9. `CB_CONVERSATION` creates a private savepoint and counts this bot's unsummarized
+   message rows. At 30 or more it calls `CB_AGENT.create_summary` with the current
+   model, retaining the newest 12 rows. Failures roll back summary work, preserve
+   the saved turn, and are logged without failing the chat call.
+10. A separate APEX Ajax call invokes
    `CB_AGENT.populate_latest_image_definition` to derive and save image-search
    metadata for the latest assistant message.
-10. On page render or image-region refresh, an APEX BLOB item can call
+11. On page render or image-region refresh, an APEX BLOB item can call
    `CB_CONVERSATION.get_current_image_blob(:PXX_CHATBOT_ID)`. The function
    uses the newest assistant row having an image-search-term embedding and cosine shorthand (`<=>`) to
    select the closest `CB_CHATBOT_IMAGES` definition for that chatbot.
@@ -147,6 +151,33 @@ rows.
 The package does not commit, so APEX or the caller controls transaction
 boundaries.
 
+### Automatic summary policy
+
+The repository implementation checks after every successful `submit_turn`,
+including blank-message regeneration. The threshold is 30 unsummarized message
+rows belonging to that chatbot; it counts both user and assistant rows, not
+turns or all historical rows. At or above the threshold, automatic summary keeps
+the newest 12 rows by ID. The original text and embeddings are retained for recall.
+Direct inserts and updates do not invoke automatic summarization.
+
+The automatic call reuses the current chat model and `SUMMARY_PROMPT`. It omits
+the token override so the model's configured/default output limit applies.
+The synchronous extra call adds latency to threshold turns. Manual calls still
+default to retaining 10 rows.
+
+`CB_CONVERSATION` uses `cb_conv_auto_summary_sp`, created after assistant
+persistence, to undo partial automatic-summary changes on failure. It captures
+the error stack and backtrace before rolling back, then attempts to log the
+chatbot ID and helper location in `CB_LOGS` and `APEX_DEBUG`. Logging errors are
+suppressed. The saved turn remains in the caller transaction, and summary is
+retried after the next successful turn while the count remains at least 30.
+The caller's final rollback also removes these logs. This POC assumes sequential
+turns per chatbot; concurrent submissions are outside this change.
+
+Runtime compilation and validation of this feature remain user-owned. The
+[controlled validation fixtures](../tests/README.md) exercise the real packages
+in an isolated schema without external provider or embedding calls.
+
 ## Current Decisions
 
 | Topic | Decision |
@@ -171,6 +202,7 @@ boundaries.
 | Conversation memory input | Memory recall uses the saved/current message embedding provided through `p_current_message_id`. |
 | Conversation memory source | Memory recall retrieves only summarized rows, while all unsummarized rows stay in live history. |
 | Summary ownership | `CB_AGENT.create_summary` owns summary creation because it is not an ordinary page DML process. |
+| Automatic summary | After a saved reply, `CB_CONVERSATION` summarizes at 30 or more unsummarized rows, keeping 12 with the current chat model. Failures preserve the turn and retry on the next successful turn. |
 | Summary append | Summary creation appends the raw LLM summary text to `CURRENT_SUMMARY`; no timestamp header or structured separator is added. |
 | Summary cutoff | Summary creation takes `p_keep_latest_message_count` and summarizes older unsummarized rows by `ID`, regardless of role. |
 | Summary model | Summary creation accepts either direct provider/model parameters or a `CB_AI_MODELS` row ID. |

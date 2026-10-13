@@ -7,9 +7,14 @@
  *               cb_chatbot_archives, cb_chatbot_images, cb_logs,
  *               APEX_DEBUG, DBMS_LOB,
  *               DBMS_UTILITY
- * @notes The package does not commit. The caller controls transaction boundaries.
+ * @notes The package does not commit. Automatic summarization rolls back only
+ *        its own work to a private savepoint; the caller controls the transaction.
  */
 create or replace package body cb_conversation as
+
+   -- Automatic summary policy counts message rows, not complete user/assistant turns.
+   gc_auto_summary_threshold constant pls_integer := 30;
+   gc_auto_summary_keep_latest constant pls_integer := 12;
 
    /**
     * @procedure validate_chatbot
@@ -148,6 +153,80 @@ create or replace package body cb_conversation as
       );
    end generate_and_store_reply;
 
+   /**
+    * @procedure summarize_if_needed
+    * @description Summarizes older rows after a successful turn when at least
+    *              30 unsummarized rows exist, preserving the newest 12 rows.
+    *              Failures undo only summary work and leave the saved turn intact.
+    * @param p_model_id Current chat model; its configured token default is reused.
+    * @param p_chatbot_id Chatbot whose unsummarized rows are counted.
+    */
+   procedure summarize_if_needed (
+      p_model_id   in cb_ai_models.id%type,
+      p_chatbot_id in cb_chatbots.id%type
+   ) is
+      l_message_count pls_integer;
+      l_error         clob;
+   begin
+      -- Created after assistant persistence, before any automatic-summary work.
+      savepoint cb_conv_auto_summary_sp;
+
+      select count(*)
+        into l_message_count
+        from cb_chatbot_conversations
+       where chatbot_id = p_chatbot_id
+         and is_summarized = 'N';
+
+      if l_message_count >= gc_auto_summary_threshold then
+         cb_agent.create_summary(
+            p_model_id                  => p_model_id,
+            p_bot_id                    => p_chatbot_id,
+            p_keep_latest_message_count => gc_auto_summary_keep_latest
+         );
+      end if;
+   exception
+      when others then
+         l_error := dbms_utility.format_error_stack
+                    || chr(10)
+                    || dbms_utility.format_error_backtrace;
+
+         rollback to cb_conv_auto_summary_sp;
+
+         begin
+            apex_debug.error(
+               'Automatic summary failed for chatbot ' || p_chatbot_id
+               || ' in cb_conversation.summarize_if_needed: '
+               || dbms_lob.substr(l_error, 4000, 1)
+            );
+         exception
+            when others then
+               null; -- Debug logging must not prevent a completed turn from returning.
+         end;
+
+         begin
+            insert into cb_logs (
+               chatbot_id,
+               error,
+               location
+            ) values (
+               p_chatbot_id,
+               l_error,
+               'cb_conversation.summarize_if_needed'
+            );
+         exception
+            when others then
+               begin
+                  apex_debug.error(
+                     'Unexpected error while logging automatic-summary failure: '
+                     || dbms_utility.format_error_stack
+                  );
+               exception
+                  when others then
+                     null;
+               end;
+         end;
+   end summarize_if_needed;
+
    procedure submit_turn (
       p_model_id             in cb_ai_models.id%type,
       p_chatbot_id           in cb_chatbots.id%type,
@@ -180,6 +259,11 @@ create or replace package body cb_conversation as
          p_user_message_id      => l_user_message_id,
          p_recall_message_count => p_recall_message_count,
          p_max_tokens           => p_max_tokens
+      );
+
+      summarize_if_needed(
+         p_model_id   => p_model_id,
+         p_chatbot_id => p_chatbot_id
       );
    exception
       when others then

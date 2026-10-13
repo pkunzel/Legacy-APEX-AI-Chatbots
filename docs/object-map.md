@@ -32,7 +32,7 @@
 | `CB_ADAPTER_OPENAI` | `package bodies/cb_adapter_openai.plb` | Flattens system context, builds OpenAI-compatible chat-completion payloads, and extracts assistant text. |
 | `CB_ADAPTER_CLAUDE` | `package bodies/cb_adapter_claude.plb` | Builds Anthropic system blocks with stable-prefix/summary cache breakpoints, logs cache usage, and extracts assistant text. |
 | `CB_MEMORY` | `package bodies/cb_memory.plb` | Calls `APEX_AI.GET_VECTOR_EMBEDDINGS` for nonblank message text, logs embedding failures to `CB_LOGS`, and recalls relevant summarized messages. |
-| `CB_CONVERSATION` | `package bodies/cb_conversation.plb` | Persists complete chat turns or replacement replies, returns the closest chatbot image for the newest available assistant image-search-term embedding, or null, creates archive snapshots without changing live data, and separately clears live conversation rows and resets the running summary. |
+| `CB_CONVERSATION` | `package bodies/cb_conversation.plb` | Persists chat turns or additional replies; automatically summarizes at 30 unsummarized rows, retaining 12 with failure isolation; selects contextual images, archives transcripts, and clears live conversations. |
 
 ## Triggers
 

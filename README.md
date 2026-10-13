@@ -26,12 +26,14 @@ The current design is intentionally provider-neutral:
 5. `CB_AGENT.get_text_response` returns assistant text only.
 6. `CB_CONVERSATION` saves the assistant message after the call without waiting
    for image metadata.
-7. A later APEX Ajax call invokes `CB_AGENT.populate_latest_image_definition`
+7. When at least 30 unsummarized message rows remain, `CB_CONVERSATION` calls
+   `CB_AGENT.create_summary` with the current chat model, keeping the newest 12.
+   Summary failures preserve the saved turn and are logged for retry on the next turn.
+8. A later APEX Ajax call invokes `CB_AGENT.populate_latest_image_definition`
    to derive and save image-search metadata for the latest assistant message.
-8. An APEX BLOB item can retrieve the image whose definition is closest to the
+9. An APEX BLOB item can retrieve the image whose definition is closest to the
    newest assistant row with an image-search-term embedding through
    `CB_CONVERSATION.get_current_image_blob`. No match or lookup failure returns null.
-9. `CB_AGENT.create_summary` summarizes older conversation rows and appends the raw summary to `CB_CHATBOTS.CURRENT_SUMMARY`.
 
 ## Repository Layout
 
@@ -96,6 +98,22 @@ provider response usage fields; the default cache lifetime is five minutes.
 ### Summary
 
 `CB_AGENT.create_summary` summarizes older unsummarized rows, appends the model output to `CB_CHATBOTS.CURRENT_SUMMARY`, and marks the included rows as summarized.
+
+After each successful `submit_turn`, including regeneration, automatic
+summarization runs synchronously when that bot has at least 30 rows with
+`IS_SUMMARIZED = 'N'`. It keeps the newest 12 rows by ID and retains all original
+messages and embeddings for recall. At exactly 30, the oldest 18 are summarized.
+The current chat model and the bot's `SUMMARY_PROMPT` are used; the summary uses
+the model's configured token default rather than a chat-specific override.
+Threshold turns wait for an extra model call before returning.
+
+Summary failures, including a missing prompt, roll back only summary work to
+the private savepoint created after the reply was saved. The completed turn is
+preserved. Best-effort diagnostics go to `CB_LOGS` and `APEX_DEBUG`; logging
+failures do not prevent the turn from returning. The next successful turn retries
+while the count is at least 30. The caller still owns the final commit/rollback.
+Direct message DML does not invoke this check; the POC expects sequential turns
+for each bot. See [automatic summary validation](tests/README.md).
 
 ## Usage
 
@@ -165,4 +183,7 @@ For a deeper object-by-object breakdown, see [PROJECT_MAP.md](PROJECT_MAP.md).
 
 See [CLOB deployment and verification](docs/clob-deployment.md) for the existing-installation migration, APEX changes, and validation steps.
 
-All recall entry points default to 14 messages through `CB_AGENT_UTIL.gc_recall_message_count`. Summary retention remains 10 recent messages. A blank summary prompt raises an error.
+All recall entry points default to 14 messages through `CB_AGENT_UTIL.gc_recall_message_count`.
+Automatic summary retention is 12 rows; direct manual summary calls still default
+to 10. A blank summary prompt raises an error in direct calls and is logged by
+the automatic summary handler.

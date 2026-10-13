@@ -15,7 +15,8 @@ the CLOB rather than a VARCHAR2 prefix. Image-search terms and image definitions
 retain their existing bounded types and selection behavior.
 
 All recall entry points use CB_AGENT_UTIL.gc_recall_message_count (14).
-Summary retention remains 10. JSON append helpers return their resulting arrays;
+Manual summary retention remains 10; automatic summarization now retains 12 at
+the 30-row threshold. JSON append helpers return their resulting arrays;
 callers assign the return value. A null/empty source appends nothing; a null
 target still cannot accept an appended element. Inputs are cloned before
 mutation. The private model-config helper returns JSON_OBJECT_T, with numeric
@@ -25,7 +26,9 @@ CB_AGENT_UTIL.format_error_message accepts CLOB and returns a complete-character
 prefix within 2048 bytes for RAISE_APPLICATION_ERROR. It is used for constructed
 exception messages, including HTTP diagnostics and summary provider errors.
 Existing error numbers, provider diagnostic strings, and CLOB logging paths
-remain in place. Application packages contain no commits or rollbacks.
+remain in place. Application packages do not commit. `CB_CONVERSATION` now rolls
+back only automatic-summary work to its private post-reply savepoint on failure;
+final transaction ownership stays with the caller.
 
 ## Existing installations
 

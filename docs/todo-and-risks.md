@@ -9,6 +9,9 @@
 - Test that a simulated embedding failure writes to `CB_LOGS`, leaves
   `MESSAGE_EMBEDDING` null, and does not block conversation message DML.
 - Test `CB_AGENT.create_summary` end to end after the chat flow has enough rows to summarize.
+- Compile the updated `CB_CONVERSATION` specification/body and run the
+  [automatic summary fixtures](../tests/README.md) in a disposable validation
+  schema, then validate threshold latency and retry behavior in APEX.
 - Test `CB_CONVERSATION.archive_chat` and `CB_CONVERSATION.clear_conversation`
   rollback behavior and summary reset. Archive must remain non-destructive.
 - Test `CB_CONVERSATION.submit_turn` for new-message, blank-message response,
@@ -25,6 +28,9 @@
 - No image-definition vector index exists yet. The semantic image lookup filters
   by chatbot first, which is suitable for the small demonstration image set.
 - `CB_LOGS` writes are part of the caller transaction. A full caller rollback also rolls back the log entry.
+- Automatic summarization adds a synchronous model call at 30 unsummarized rows,
+  retaining 12. Repeated failures leave a growing live context and retry after
+  every successful turn. Turns for a chatbot are expected to be sequential.
 
 ## Next Chat Restart Notes
 

@@ -31,7 +31,8 @@ APEX is expected to own:
   assistant response is saved.
 - BLOB image item query using `CB_CONVERSATION.get_current_image_blob` after a
   chat response's image metadata is available.
-- Summary button or process calling `CB_AGENT.create_summary`.
+- Optional manual summary button or process calling `CB_AGENT.create_summary`.
+  Automatic 30-to-12 summarization is already part of `CB_CONVERSATION.submit_turn`.
 - Screen refresh and error display.
 
 APEX exports are intentionally not stored in this repo during Phase 1.

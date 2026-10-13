@@ -6,15 +6,21 @@
  * @dependencies cb_agent, cb_agent_util, cb_chatbots, cb_chatbot_conversations,
  *               cb_chatbot_archives, cb_chatbot_images, cb_logs,
  *               APEX_DEBUG
- * @notes The package does not commit. The APEX caller owns the transaction.
+ * @notes The package does not commit. Automatic summarization rolls back only
+ *        its own work to a private savepoint; the APEX caller owns the transaction.
  */
 create or replace package cb_conversation as
 
    /**
     * @procedure submit_turn
     * @description Submits a new user message and stores its assistant response.
-    *              When p_user_message is null or blank, creates a replacement
-    *              response for the latest live user message instead.
+    *              When p_user_message is null or blank, appends another
+    *              response for the latest live user message.
+    *              After saving the reply, automatically summarizes at 30 or more
+    *              unsummarized rows, keeping the newest 12. Uses the current model
+    *              and its configured summary token limit. Threshold turns wait
+    *              for an extra model call. Summary failures are logged, preserve
+    *              the completed turn, and are retried after the next successful turn.
     * @param p_model_id AI model configuration ID from cb_ai_models.
     * @param p_chatbot_id Chatbot identifier from cb_chatbots.
     * @param p_user_message Complete CLOB user message, or null/blank to regenerate.
