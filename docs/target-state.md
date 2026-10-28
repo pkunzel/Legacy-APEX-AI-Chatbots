@@ -58,13 +58,9 @@ Future memory improvements may include:
 - Separating summary memory from raw recalled message memory if summary quality
   becomes noisy.
 
-## Future Provider Strategy
+## Generation strategy
 
-Provider strategy can evolve by:
-
-- Keeping Novita and similar services under the OpenAI-compatible adapter when
-  their web-service signature matches.
-- Adding provider-specific adapters only when options, request shape, or response
-  parsing materially diverge.
-- Adding model options such as temperature, top-p, response format, or provider
-  thinking settings if the application needs them.
+Current generation uses configurable OpenAI-compatible Chat Completions endpoints.
+Compatible services share the same adapter. Responses API migration, additional
+model options, and new provider abstractions are separate future decisions
+outside this refactor.

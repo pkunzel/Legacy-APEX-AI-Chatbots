@@ -1,78 +1,95 @@
-# Automatic summary validation
+# OpenAI and automatic-summary validation
 
-The automatic-summary fixtures exercise the repository's real `CB_CONVERSATION`,
-`CB_AGENT`, provider adapters, `CB_MEMORY`, and embedding triggers. Local APEX API
-doubles supply fixed provider JSON and 384-dimensional embeddings; they never
-contact an external model or embedding service. This checks orchestration and
-database state changes with deterministic responses, not live model quality or
-APEX integration.
+The fixtures use real `CB_CONVERSATION`, `CB_AGENT`, `CB_ADAPTER_OPENAI`,
+`CB_AGENT_UTIL`, `CB_MEMORY`, and embedding triggers. Local APEX doubles capture
+request headers/payloads and return OpenAI JSON and fixed 384-dimensional vectors.
+They never call a network service or use production credentials.
 
-## Isolated fixture installation
+## Offline source checks
 
-Use a dedicated, empty Oracle 26ai schema named `CB_AUTO_SUMMARY_TEST`, with quota
-and privileges to create tables, packages, types, and triggers. The user owns
-schema provisioning and installation. Do not use the development application
-schema or a SYS connection. Both scripts verify session user/current schema.
+Run `tests/source-checks.py` with a Python 3 interpreter from any directory.
+It checks retained signatures, absent obsolete references, all three direct
+generation paths, transaction ownership, preserved lifecycle/memory behavior,
+private routine callers, context API boundaries, installer paths/guards,
+regression scenarios, and documentation links.
+It does not compile or execute PL/SQL. Also run `git diff --check`.
 
-From the repository root, connect in SQLcl/SQL*Plus as that schema and run:
+On this machine the bundled interpreter can be invoked from PowerShell:
+
+```powershell
+& 'C:\Users\PauloKunzel\.cache\codex-runtimes\codex-primary-runtime\dependencies\python\python.exe' tests/source-checks.py
+git diff --check
+```
+
+## Isolated Oracle fixture
+
+Provision a dedicated, empty Oracle 26ai schema `CB_AUTO_SUMMARY_TEST` with quota
+and privileges to create tables, packages, and triggers. The user owns provisioning
+and installation. Never use the application schema or SYS. Both validation scripts
+check session identity/current schema and valid fixture objects.
+
+In a dedicated SQLcl/SQL*Plus session with no unrelated pending work, run from
+the repository root:
 
 ```text
 @tests/install-auto-summary-fixture.sql
 @tests/auto-summary-validation.sql
+@tests/openai-validation.sql
 ```
 
-The installer refuses a nonempty schema, installs source files using relative
-`@@` paths, lists `USER_ERRORS`, and stops if any object is invalid. It installs
-local `APEX_AI`, `APEX_WEB_SERVICE`, and `APEX_DEBUG` doubles only in the disposable
-schema. Installation DDL commits implicitly; an interrupted installation must be
-inspected or the disposable schema recreated before retrying. No cleanup script
-drops objects automatically.
+The installer requires an empty schema, follows relative includes, reports
+`USER_ERRORS`, and rejects invalid objects. Its DDL commits implicitly.
+Recreate an older fixture rather than trying to overwrite its objects. Interrupted
+installations require inspection or recreation; no script drops the schema.
 
-The validation script performs no DDL or commits. It rolls back fixture data on
-success or failure, verifies cleanup, and prints each passed scenario. It can be
-rerun against the same installed fixture. Run it in a dedicated session with no
-unrelated pending work. Schema objects and identity sequence advancement remain
-after the run. Session-local request counters deliberately survive savepoint
-rollback so retries and injected failures can be observed.
+Validation has no DDL/commits and rolls back fixture data on success/failure.
+Cleanup is asserted. Objects, identity sequence advancement, and session-local
+request counters persist. Tests may be rerun in the same installed fixture.
 
-## Coverage
+## Retained automatic-summary coverage
 
-- Below, at, and above 30 unsummarized rows; newest 12 IDs and dates after summary.
-- Repeat cycle after nine ordinary turns, summarized rows excluded from the count,
-  chatbot isolation, blank-message regeneration, and direct-DML catch-up.
-- Current chat model selection and configured summary output limit, independent
-  of the chat override and the bot's image model.
-- Missing prompt, provider error, retry, a fault after the real running-summary
-  write, and failures in both database and debug logging.
-- Original CLOB text exceeding 32767 characters, unchanged embeddings, continued
-  recall, and no re-embedding when summary flags change.
-- Caller rollback after success and failure, including removal of failure logs;
-  failed chat responses do not trigger summaries.
-- Manual retention default of 10 and both OpenAI-compatible and Claude adapters.
+- Below, at, and above 30 unsummarized rows; newest 12 IDs and dates.
+- Repeat cycles after nine turns, summarized-row filtering, bot isolation,
+  regeneration, and catch-up after direct DML.
+- Current chat model and summary model token limit, independent of chat override
+  and configured image model.
+- Missing prompt, provider failure/retry, partial summary-write rollback, and
+  database/debug logging failures.
+- Original text exceeding 32767 characters, retained embeddings/recall,
+  and no re-embedding from summary flags.
+- Caller rollback after success/failure, including removal of diagnostic logs;
+  failed chat does not summarize.
+- Manual default retention of 10.
 
-## Application deployment
+The former Claude success scenario was removed; no other automatic-summary
+scenario was removed.
 
-For an existing application installation, deploy the updated `CB_CONVERSATION`
-specification and then its body in the application owner's session. Dependencies
-and public signatures are unchanged; no table migration is needed. Inspect:
+## Focused OpenAI coverage
 
-```sql
-select name, type, line, position, text
-from user_errors
-where name = 'CB_CONVERSATION'
-order by type, sequence;
+- Explicit/model/fallback tokens for chat and manual summary; automatic fallback
+  independently of chat override; configured/fallback image tokens.
+- Raw/prefixed fixture Authorization, case-insensitive prefix preservation,
+  trim, fixed JSON headers, and header clearing on each HTTP call.
+- Signature aliases, unsupported/blank signatures before HTTP, and validation
+  before a no-op summary. SQL NULL is blocked by the real table constraint;
+  whitespace tests normalized NULL at the agent boundary.
+- Context order, historical attribution, default 14 recall, same-bot/summarized
+  filtering, ID order, escaped speaker content, and unduplicated live history.
+- Long chat request/response persistence and complete summary transcript/append.
+- Independent image endpoint/model/key selection, complete assistant input,
+  stored/embedded image metadata, no-op and missing-embedding paths.
+- Image HTTP/blank/parse/configuration failures and existing logging behavior.
+- Empty/malformed/no-choices/no-message/no-content OpenAI responses plus existing
+  think-block removal and whitespace cleanup.
 
-select object_name, object_type, status
-from user_objects
-where object_name = 'CB_CONVERSATION';
-```
+These test orchestration and stored state, not live model quality, embedding
+service compatibility, or APEX integration.
 
-Both specification and body must be valid before APEX validation. Ensure each
-bot has a usable `SUMMARY_PROMPT`. In APEX, confirm that a completed turn reaching
-30 live rows leaves 12 unsummarized, adds threshold-turn latency, preserves all
-original rows, and preserves the reply when summarization fails. APEX keeps
-its existing commit/rollback ownership. Inspect failure records with
-`CB_LOGS.LOCATION = 'cb_conversation.summarize_if_needed'` and `APEX_DEBUG`.
+## Status and application checks
 
-Database installation, fixture execution, and APEX validation were not performed
-as part of source implementation. These remain user-owned.
+Offline checks are run for this change. Oracle compilation and fixture execution
+remain pending: the user chose a repository-only run. The external caller audit
+also remains pending and blocks deployment. Follow
+[the tracked procedure](../deployment/README.md), then validate APEX chat,
+regeneration, manual/automatic summaries, image enrichment/lookup, archive,
+clear, and caller commit/rollback behavior.

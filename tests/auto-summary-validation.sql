@@ -1,6 +1,6 @@
 /**
  * @file auto-summary-validation.sql
- * @description Exercises real conversation, summary, adapters, memory, and triggers
+ * @description Exercises real conversation, summary, OpenAI adapter, memory, and triggers
  *              with controlled boundaries and rollback-based data fixtures.
  * @module auto_summary_validation
  * @dependencies install-auto-summary-fixture.sql in CB_AUTO_SUMMARY_TEST
@@ -349,17 +349,6 @@ begin
    assert_true(cb_auto_summary_test_control.g_chat_calls = 0 and
       cb_auto_summary_test_control.g_summary_calls = 1, 'Manual call keeps its default of 10');
    dbms_output.put_line('PASS manual default compatibility');
-
-   reset_bot;
-   update cb_ai_models set signature_type = 'ANTHROPIC', model = 'fixture-claude-model'
-   where id = l_model_id;
-   seed_messages(28, l_bot_id);
-   submit;
-   assert_state(30, 12, gc_initial_summary || cb_auto_summary_test_control.gc_summary);
-   assert_latest_twelve;
-   assert_true(cb_auto_summary_test_control.g_summary_model = 'fixture-claude-model' and
-      cb_auto_summary_test_control.g_summary_tokens = 512, 'Claude uses current model and default tokens');
-   dbms_output.put_line('PASS Claude adapter');
 
    rollback to cb_auto_summary_fixture;
    select count(*) into l_count from cb_chatbots where id in (l_bot_id, l_other_bot_id);

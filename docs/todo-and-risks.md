@@ -1,5 +1,16 @@
 # TODO And Risks
 
+## OpenAI refactor validation
+
+- External APEX, dynamic SQL, jobs, ORDS, and integration caller audit is pending.
+  It blocks deployment of the removed overloads/constants and reduced HTTP helper.
+- Audit active chat configurations and each chatbot image model. Unsupported
+  rows are rejected and must not be silently reinterpreted.
+- Oracle compilation and both disposable-schema fixtures have not been run.
+- Follow [deployment/README.md](../deployment/README.md), saving definitions and
+  grants before DDL. Recovery requires reinstalling saved definitions.
+- Recreate older disposable fixtures; the installer requires an empty schema.
+
 ## Current TODO
 
 - Confirm whether the open IDE file `database objects/admin/setup_local_embedding_model.sql`
@@ -15,9 +26,9 @@
 - Test `CB_CONVERSATION.archive_chat` and `CB_CONVERSATION.clear_conversation`
   rollback behavior and summary reset. Archive must remain non-destructive.
 - Test `CB_CONVERSATION.submit_turn` for new-message, blank-message response,
-  and provider-error rollback behavior.
+  and OpenAI-error rollback behavior.
 - Test semantic image selection with no eligible image-search-term embedding and no image definitions; lookup should return null without breaking page rendering.
-- Add a minimal smoke-test script for the current Phase 1 flow when the package APIs settle.
+- Run the retained automatic-summary and focused OpenAI validation suites.
 
 ## Known Risks
 
@@ -62,6 +73,9 @@
 
 ## APEX follow-up
 
-The user will check the application reference to `get_chatbot_image` later. In this repository it is private inside `CB_CONVERSATION`, and cannot be called externally as that package member. It has not been exposed, removed, or changed. Whether APEX calls a different function or deployed implementation remains unverified.
+The unused private `CB_CONVERSATION.get_chatbot_image` helper has been removed.
+It was never part of this repository's public package specification. The earlier
+APEX reference still needs checking against separately deployed code; use the
+public `get_current_image_blob` API for contextual image retrieval.
 
 Database compilation, migration execution, embedding checks, and APEX validation are owned by the user. See [deployment and verification](clob-deployment.md).

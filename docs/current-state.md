@@ -1,220 +1,89 @@
 # Current State
 
-## Goal
+This describes repository source behavior. Oracle compilation, disposable
+fixture execution, external caller audit, and APEX validation are pending.
 
-This project is an Oracle Database / APEX-oriented chatbot proof of concept for
-token-efficient agents that can hold longer conversations while maintaining
-context through summarization and vector recall.
+## Ownership and scope
 
-Phase 1 focuses on database objects and business rules. The code should allow a
-caller to create multiple chatbots, talk to each bot, store user and assistant
-messages, summarize conversation rows into memory, and recall summarized memory
-when generating future replies.
+Oracle Database / APEX 26.1 POC with multiple bots and one conversation per bot.
+APEX exports, multi-user/thread support, and Responses API migration are outside
+this refactor. Configurable endpoints retain OpenAI-compatible Chat Completions.
 
-## Phase 1 Scope
+`CB_CONVERSATION` owns message persistence, regeneration, automatic summary,
+archive, clear, and contextual image lookup. `CB_AGENT` builds context,
+generates replies/summaries, and enriches image metadata. It calls the OpenAI
+adapter directly through one private configuration/request helper.
+`CB_AGENT_UTIL` retains shared JSON/context/HTTP/error helpers; `CB_MEMORY`
+retains embeddings and recall. No Claude adapter or provider types are installed.
 
-- Raw provider credentials may be stored in `CB_AI_MODELS`.
-- APEX application exports are maintained separately and are not kept here.
-  The target is APEX 26.1.
-- The application layer owns screen flow, page items, button behavior, and
-  model selection. `CB_CONVERSATION.submit_turn` owns the user-message,
-  response-generation, and assistant-message persistence workflow. Image
-  metadata enrichment is a separate `CB_AGENT` call.
-- Vector embeddings are saved in `MESSAGE_EMBEDDING` as `vector(384, float32)`
-  and used for memory recall, but no vector index is required yet.
-- Chatbot-owned images have text-definition embeddings in
-  `IMAGE_DEFINITION_EMBEDDING`. An assistant reply's extracted image-search
-  term selects the closest image for display through cosine vector distance.
-- Multiple end users and multiple conversation threads per bot are out of scope.
-  `CHATBOT_ID` represents one conversation thread per bot for this POC.
-- System instructions live only in `CB_CHATBOTS.PROMPT`; system messages are not
-  stored in `CB_CHATBOT_CONVERSATIONS` for this POC.
+## Context and configuration
 
-## Confirmed Capabilities
+The saved current user message's embedding drives recall. Context order is bot
+prompt, optional global context, running summary, attributed recalled messages,
+then unsummarized history excluding system rows. The first four remain structured
+JSON flattened into one system message. The current user is already in history,
+so chat passes no additional user text.
 
-- DML works for the core tables.
-- A caller can create multiple chatbot definitions in `CB_CHATBOTS`.
-- A caller can create model configurations in `CB_AI_MODELS`.
-- A caller can insert, edit, and delete conversation records in
-  `CB_CHATBOT_CONVERSATIONS`.
-- A caller can save a user message, call `CB_AGENT.get_text_response`, receive a
-  response from at least two different LLM configurations, and save the response
-  as an assistant message.
-- A caller can use `CB_AGENT.create_summary` to summarize older unsummarized
-  messages into `CB_CHATBOTS.CURRENT_SUMMARY` and mark included rows summarized.
-- A caller can archive a complete live transcript, running summary, and summary
-  prompt into one `CB_CHATBOT_ARCHIVES` row without changing the live
-  conversation.
-- An APEX BLOB item can display the image semantically closest to the latest
-  available assistant image-search term; lookup failure or no match returns null.
+Recall defaults to 14 same-bot summarized rows with non-null text/embeddings.
+Similarity selects candidates and ID order preserves presentation. CLOB
+role/content JSON retains user/assistant attribution and escaping.
 
-## Runtime Chat Flow
+The public agent surface is model-ID `get_text_response` and `create_summary`
+plus `populate_latest_image_definition`, with retained parameter names/types.
+Former direct-parameter overloads and Claude-only constants are removed.
+OpenAI constants remain public. The model loader is private and returns
+`JSON_OBJECT_T`. It accepts trimmed/uppercased `OPENAI`, `OPENAI_COMPATIBLE`,
+or `OPENAI_COMPAT` only, rejecting other/blank signatures before HTTP.
+SQL NULL is also forbidden by the real table constraint. Rows are not rewritten.
 
-1. The caller invokes `CB_CONVERSATION.submit_turn` with a new user message, or
-   with a blank message to generate another response for the latest user message.
-2. `CB_CONVERSATION` saves a nonblank user message or locates the latest live
-   user message for regeneration.
-3. The before-row trigger populates `MESSAGE_EMBEDDING` by calling
-   `CB_MEMORY.embed_message`. If embedding fails, `CB_MEMORY` writes the error
-   to `CB_LOGS`, returns null, and allows the message write to continue.
-4. `CB_CONVERSATION` invokes `CB_AGENT.get_text_response` using the current
-   user-message row and selected `CB_AI_MODELS.ID`.
-5. `CB_AGENT` recalls summarized messages through `CB_MEMORY.get_recalled_messages`.
-6. `CB_AGENT` builds provider-neutral system-context JSON from the bot prompt,
-   global context, current summary, and recalled memory, alongside
-   unsummarized conversation rows.
-7. `CB_AGENT` creates a provider subtype and returns the assistant text.
-8. `CB_CONVERSATION` saves the assistant reply to `CB_CHATBOT_CONVERSATIONS`
-   without image-search metadata.
-9. `CB_CONVERSATION` creates a private savepoint and counts this bot's unsummarized
-   message rows. At 30 or more it calls `CB_AGENT.create_summary` with the current
-   model, retaining the newest 12 rows. Failures roll back summary work, preserve
-   the saved turn, and are logged without failing the chat call.
-10. A separate APEX Ajax call invokes
-   `CB_AGENT.populate_latest_image_definition` to derive and save image-search
-   metadata for the latest assistant message.
-11. On page render or image-region refresh, an APEX BLOB item can call
-   `CB_CONVERSATION.get_current_image_blob(:PXX_CHATBOT_ID)`. The function
-   uses the newest assistant row having an image-search-term embedding and cosine shorthand (`<=>`) to
-   select the closest `CB_CHATBOT_IMAGES` definition for that chatbot.
-   No eligible embedding, no matching image, and lookup errors return null.
+The context JSON keys (`instructions`, `global_context`, `conversation_summary`,
+`retrieved_context`) and parser are private to `CB_AGENT_UTIL`. Shared callers
+use `build_system_context` and `flatten_system_context`; unused parser exposure
+from the former multi-provider architecture has been removed.
 
-`CB_AGENT.get_text_response` does not insert the assistant reply. Neither it,
-`CB_AGENT.populate_latest_image_definition`, nor `CB_CONVERSATION.submit_turn`
-commits; transaction boundaries belong to the caller.
+One private request helper resolves explicit override, model tokens, then 10000.
+It trims the stored key and preserves an existing case-insensitive Bearer prefix.
+Shared HTTP clears headers and sets JSON Content-Type and Authorization.
+Its public helper now accepts URL, key/header value, request CLOB only.
 
-Conversation messages, provider text, recall JSON, transcripts, and archives use
-CLOB throughout. Embedding and provider model limits are separate from storage.
+## Summaries and transactions
 
-## Retrieval Design
+Manual summary retains 10 newest unsummarized rows by default, regardless of role.
+The eligible CLOB transcript includes speaker labels and the existing summary.
+Raw output is appended without separators; rows are flagged and dated.
+Original messages/embeddings remain available for recall.
 
-`CB_AGENT.get_text_response` expects the current saved user-message ID instead
-of raw user text. The current user message remains part of the unsummarized
-transcript, and the ID is used to load its embedding for conversation memory
-recall.
+After every successful saved reply, including regeneration, automatic summary
+runs at 30 or more same-bot unsummarized rows and keeps the newest 12 by ID.
+At 30, the oldest 18 are summarized. It uses the current chat model and summary
+prompt, omitting the chat token override. Threshold turns wait for an extra call.
+Direct DML does not invoke the policy.
 
-`CB_MEMORY.get_recalled_messages` returns a CLOB containing a JSON array of
-`role`/`content` objects, or null when no messages are recalled. It uses
-`CB_AGENT_UTIL.append_message` to preserve speaker roles and JSON escaping.
-Selection still uses cosine similarity and the requested message limit; the
-selected messages are then presented in ID order.
+Failure rolls back summary work to the private post-reply savepoint. The reply
+remains saved, diagnostics are attempted in `CB_LOGS`/`APEX_DEBUG`, and logging
+failures are suppressed. The next successful turn retries. A blank manual
+summary prompt raises; automatic handling logs it.
 
-`CB_AGENT` prefixes that array with attribution guidance inside retrieved
-context. Recalled messages are historical evidence with possible gaps, and
-assistant statements do not establish user agreement or confirmation. Both
-adapters receive this section as text; recalled objects remain separate from
-the live message array. Claude keeps this section uncached.
+All message/response/summary/recall/archive text remains CLOB. Archive snapshots
+the complete transcript and bot metadata without altering live data. Clear
+independently deletes live messages and clears the running summary. Packages
+do not commit. Caller rollback also removes failure logs. Turns are sequential.
 
-Provider context is assembled semantically in this order:
+## Images and embeddings
 
-1. Bot system prompt from `CB_CHATBOTS.PROMPT`.
-2. Global context from `CB_CHATBOTS.GLOBAL_CONTEXT`, when present.
-3. Current summary from `CB_CHATBOTS.CURRENT_SUMMARY`, when present.
-4. Recalled summarized conversation messages, when present.
-5. Unsummarized conversation rows from `CB_CHATBOT_CONVERSATIONS`, including the
-   current user message.
+Image enrichment uses `IMAGE_LLM_MODEL_ID` and `IMAGE_DEFINITION_PROMPT`
+independently of the current chat model, sending the entire assistant CLOB.
+Model tokens or 10000 apply. Search terms remain capped at 300 characters and
+are embedded through `CB_MEMORY`.
 
-`CB_AGENT` sends items 1-4 as a structured system-context JSON object. The
-OpenAI-compatible adapter flattens it into the legacy single system message.
-The Claude adapter sends separate system content blocks and uses explicit
-five-minute prompt-cache breakpoints after the stable prompt/global-context
-prefix and after the current summary. Recalled memory is dynamic and therefore
-has no cache marker. The Claude adapter writes available cache usage counts to
-`APEX_DEBUG`; it does not persist them.
+No assistant, blank assistant text, or complete metadata is a no-op.
+An existing term lacking an embedding is embedded without HTTP.
+Generation/configuration failures retain existing best-effort logging.
 
-Because dynamic recalled memory is still sent as top-level Anthropic system
-content before conversation messages, this phase does not cache the growing
-conversation-history prefix.
+Image lookup uses the newest available assistant image-term embedding and
+same-bot image definitions with cosine distance. No match/failure returns null.
+The eligible row can precede the latest assistant while enrichment is pending.
 
-Because the current message is already in the unsummarized transcript,
-`CB_AGENT` passes `null` for the adapter-level `p_user_message`. The adapters
-still support a non-null `p_user_message` for direct package tests.
-
-Conversation memory recall candidates are summarized rows only:
-`IS_SUMMARIZED = 'Y'`. This keeps the live transcript and recalled memory from
-duplicating each other. Both user and assistant messages are eligible for
-recall.
-
-## Summary Design
-
-`CB_AGENT.create_summary` summarizes older unsummarized rows while preserving the
-latest `p_keep_latest_message_count` unsummarized rows in live history.
-Eligibility is based on `ID` order, regardless of role.
-
-The summary call uses the same provider abstraction as chat. It loads
-`CB_CHATBOTS.SUMMARY_PROMPT`, raises an error when the summary prompt is blank,
-sends the eligible transcript as a single user message, appends the raw model
-response to `CB_CHATBOTS.CURRENT_SUMMARY` without separators or timestamps, and
-sets `IS_SUMMARIZED = 'Y'` plus `SUMMARIZED_DATE = SYSDATE` for the included
-rows.
-
-The package does not commit, so APEX or the caller controls transaction
-boundaries.
-
-### Automatic summary policy
-
-The repository implementation checks after every successful `submit_turn`,
-including blank-message regeneration. The threshold is 30 unsummarized message
-rows belonging to that chatbot; it counts both user and assistant rows, not
-turns or all historical rows. At or above the threshold, automatic summary keeps
-the newest 12 rows by ID. The original text and embeddings are retained for recall.
-Direct inserts and updates do not invoke automatic summarization.
-
-The automatic call reuses the current chat model and `SUMMARY_PROMPT`. It omits
-the token override so the model's configured/default output limit applies.
-The synchronous extra call adds latency to threshold turns. Manual calls still
-default to retaining 10 rows.
-
-`CB_CONVERSATION` uses `cb_conv_auto_summary_sp`, created after assistant
-persistence, to undo partial automatic-summary changes on failure. It captures
-the error stack and backtrace before rolling back, then attempts to log the
-chatbot ID and helper location in `CB_LOGS` and `APEX_DEBUG`. Logging errors are
-suppressed. The saved turn remains in the caller transaction, and summary is
-retried after the next successful turn while the count remains at least 30.
-The caller's final rollback also removes these logs. This POC assumes sequential
-turns per chatbot; concurrent submissions are outside this change.
-
-Runtime compilation and validation of this feature remain user-owned. The
-[controlled validation fixtures](../tests/README.md) exercise the real packages
-in an isolated schema without external provider or embedding calls.
-
-## Current Decisions
-
-| Topic | Decision |
-| --- | --- |
-| Scope | Multiple chatbot proof of concept with one conversation thread per bot. |
-| Caller | APEX or another caller invokes `CB_CONVERSATION.submit_turn` to save a user question and its response, then asynchronously invokes `CB_AGENT.populate_latest_image_definition` for image metadata. |
-| Chat persistence | `CB_AGENT.get_text_response` only returns the model response; `CB_CONVERSATION.submit_turn` inserts user and assistant messages without image metadata. |
-| Conversation ordering | `ID` order is good enough for the POC. |
-| Users | Multiple users are out of scope for Phase 1. |
-| Providers | Calls can route through Claude or OpenAI-compatible providers such as Novita. |
-| Provider strategy | Novita remains OpenAI-compatible because the project maps web-service signatures, not individual providers. |
-| Credentials | `CB_AI_MODELS.API_KEY` stores the raw provider secret for now. `CB_AGENT` formats provider-specific request headers at runtime. |
-| Embeddings | Generated by `CB_MEMORY` through `APEX_AI.GET_VECTOR_EMBEDDINGS` using service static ID `db_onnx_model`, then stored as `vector(384, float32)`. |
-| Message storage | Conversation `MESSAGE` is CLOB, with no application character cap or silent truncation. |
-| Message vectorization | Every message role is vectorized, including user and assistant rows. |
-| Embedding failures | Embedding failures are logged to `CB_LOGS` and do not block conversation message DML. |
-| Update behavior | Updating a message updates its vector through the trigger. It does not call the LLM or create another assistant response. |
-| Assistant persistence | `CB_CONVERSATION.submit_turn` inserts the assistant message after `CB_AGENT.get_text_response`; `CB_AGENT.populate_latest_image_definition` later updates the latest assistant row's image metadata. |
-| Archive behavior | `CB_CONVERSATION.archive_chat` snapshots the whole transcript as JSON plus the chatbot metadata, running summary, and summary prompt in `CB_CHATBOT_ARCHIVES`; it does not delete messages or clear the running summary. |
-| Clear behavior | `CB_CONVERSATION.clear_conversation` separately deletes live messages and clears `CURRENT_SUMMARY`; it does not archive first. |
-| Chatbot image display | `CB_CONVERSATION.get_current_image_blob` uses the newest assistant row with a non-null image-search-term embedding and same-chatbot image-definition embeddings. No match or lookup error returns null. |
-| Conversation memory input | Memory recall uses the saved/current message embedding provided through `p_current_message_id`. |
-| Conversation memory source | Memory recall retrieves only summarized rows, while all unsummarized rows stay in live history. |
-| Summary ownership | `CB_AGENT.create_summary` owns summary creation because it is not an ordinary page DML process. |
-| Automatic summary | After a saved reply, `CB_CONVERSATION` summarizes at 30 or more unsummarized rows, keeping 12 with the current chat model. Failures preserve the turn and retry on the next successful turn. |
-| Summary append | Summary creation appends the raw LLM summary text to `CURRENT_SUMMARY`; no timestamp header or structured separator is added. |
-| Summary cutoff | Summary creation takes `p_keep_latest_message_count` and summarizes older unsummarized rows by `ID`, regardless of role. |
-| Summary model | Summary creation accepts either direct provider/model parameters or a `CB_AI_MODELS` row ID. |
-| Summary flags | Summary creation summarizes both user and assistant rows, then marks all included rows as summarized. |
-| Delete prevention | Delete prevention is not needed for the POC. |
-| Role constraint | A database role check constraint is not needed for the POC. |
-| Thread model | `CHATBOT_ID` alone identifies the single conversation thread per bot. |
-| System instructions | System instructions live only in `CB_CHATBOTS.PROMPT`. |
-| Model configuration | Callable model configurations live in `CB_AI_MODELS`. |
-| Provider signature validation | `CB_AI_MODELS.SIGNATURE_TYPE` is intentionally unconstrained; `CB_AGENT` validates signatures it can route. |
-| Model selection | Model choice remains runtime/page-level. Chatbots do not store a default model ID yet. |
-| Facade API | `CB_AGENT` keeps direct provider-parameter functions and adds `p_model_id` overloads for chat and summary. |
-| Install target | Plain SQL Workshop install is the target for this POC. |
-| File organization | Keep files grouped as they are today. |
-| Script naming style | Future cleanup should normalize scripts toward unquoted lowercase DDL. |
+Embeddings use APEX service `db_onnx_model` and remain `vector(384, float32)`.
+Embedding failures log and return null, allowing message persistence.
+Model limits are separate from CLOB storage; input is not silently truncated.

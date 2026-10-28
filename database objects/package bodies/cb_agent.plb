@@ -1,21 +1,17 @@
 /**
  * @file cb_agent.plb
- * @description Facade package body for provider-neutral chatbot calls. It keeps
- *              one app-facing API while delegating provider selection to a true
- *              SQL object type hierarchy.
+ * @description OpenAI chatbot orchestration for context, summaries, and image metadata.
  * @module cb_agent
- * @dependencies cb_ai_models, cb_chatbots, cb_chatbot_conversations, cb_logs, APEX_DEBUG,
- *               DBMS_LOB, DBMS_UTILITY, cb_agent_util, cb_memory,
- *               cb_provider_t, cb_openai_provider_t,
- *               cb_claude_provider_t, JSON_OBJECT_T, JSON_ARRAY_T
- * @notes Migration-safe database object. Supports caller-supplied provider
- *        parameters and model-table lookup through CB_AI_MODELS.
+ * @dependencies cb_ai_models, cb_chatbots, cb_chatbot_conversations, cb_logs,
+ *               APEX_DEBUG, DBMS_LOB, DBMS_UTILITY, cb_agent_util, cb_memory,
+ *               cb_adapter_openai, JSON_OBJECT_T, JSON_ARRAY_T
+ * @notes Model-ID API. The caller owns transactions; no provider object types are used.
  */
 create or replace package body cb_agent as
 
    /**
     * @function normalize_signature_type
-    * @description Normalizes caller-provided provider signature aliases.
+    * @description Accepts only the retained OpenAI-compatible signature aliases.
     */
    function normalize_signature_type (
       p_signature_type in varchar2
@@ -23,58 +19,32 @@ create or replace package body cb_agent as
       l_signature_type varchar2(30);
    begin
       l_signature_type := upper(trim(p_signature_type));
-
       if l_signature_type in (
-         gc_signature_openai,
-         gc_signature_openai_compatible,
-         'OPENAI_COMPAT'
+         gc_signature_openai, gc_signature_openai_compatible, 'OPENAI_COMPAT'
       ) then
          return gc_signature_openai;
-      elsif l_signature_type in ('ANTHROPIC', 'CLAUDE') then
-         return gc_signature_anthropic;
       end if;
 
       raise_application_error(-20001, cb_agent_util.format_error_message(
-            to_clob('') || 'Unsupported bot provider signature type: ' || p_signature_type
-         ));
+         to_clob('Unsupported bot provider signature type: ')
+         || nvl(p_signature_type, '<null>')
+      ));
    end normalize_signature_type;
 
    /**
-    * @function default_max_tokens
-    * @description Returns the signature-specific token default when the caller does not provide one.
-    */
-   function default_max_tokens (
-      p_signature_type in varchar2
-   ) return number is
-   begin
-      if p_signature_type = gc_signature_anthropic then
-         return gc_claude_max_tokens;
-      end if;
-
-      return gc_openai_max_tokens;
-   end default_max_tokens;
-
-   /**
     * @function get_header_api_key
-    * @description Converts a stored raw secret into the header value expected by the adapter.
+    * @description Trims stored credentials and preserves an existing Bearer prefix.
     */
    function get_header_api_key (
-      p_signature_type in varchar2,
-      p_api_key        in varchar2
+      p_api_key in varchar2
    ) return varchar2 is
       l_api_key varchar2(4000);
    begin
       l_api_key := trim(p_api_key);
-
-      if p_signature_type = gc_signature_openai then
-         if regexp_like(l_api_key, '^Bearer[[:space:]]+', 'i') then
-            return l_api_key;
-         end if;
-
-         return 'Bearer ' || l_api_key;
+      if regexp_like(l_api_key, '^Bearer[[:space:]]+', 'i') then
+         return l_api_key;
       end if;
-
-      return l_api_key;
+      return 'Bearer ' || l_api_key;
    end get_header_api_key;
 
    /**
@@ -104,6 +74,9 @@ create or replace package body cb_agent as
        where id = p_model_id;
       l_config := json_object_t.parse(l_config_json);
 
+      -- Validate at load time, even when a summary has no eligible rows.
+      l_config.put('signature_type',
+         normalize_signature_type(l_config.get_string('signature_type')));
       return l_config;
    exception
       when no_data_found then
@@ -113,40 +86,39 @@ create or replace package body cb_agent as
    end get_ai_model_config;
 
    /**
-    * @function create_provider
-    * @description Creates the concrete provider subtype behind a cb_provider_t reference.
+    * @function request_openai
+    * @description Resolves the loaded model's credentials and token limit, then
+    *              calls the OpenAI adapter without conversation DML.
+    * @param p_config Validated model configuration from get_ai_model_config.
+    * @param p_system_context Structured system-context JSON.
+    * @param p_history_messages Optional role/content history JSON.
+    * @param p_user_message Optional user text not already in history.
+    * @param p_max_tokens Optional override; model limit precedes the 10000 fallback.
+    * @returns CLOB containing assistant text or adapter parse diagnostics.
     */
-   function create_provider (
-      p_signature_type in varchar2,
-      p_url            in varchar2,
-      p_api_key        in varchar2,
-      p_model          in varchar2,
-      p_max_tokens     in number
-   ) return cb_provider_t is
-      l_provider cb_provider_t;
+   function request_openai (
+      p_config           in json_object_t,
+      p_system_context   in clob,
+      p_history_messages in clob,
+      p_user_message     in clob,
+      p_max_tokens       in number default null
+   ) return clob is
    begin
-      if p_signature_type = gc_signature_anthropic then
-         l_provider := cb_claude_provider_t(
-            p_url,
-            p_api_key,
-            p_model,
-            p_max_tokens
-         );
-      else
-         l_provider := cb_openai_provider_t(
-            p_url,
-            p_api_key,
-            p_model,
-            p_max_tokens
-         );
-      end if;
-
-      return l_provider;
-   end create_provider;
+      return cb_adapter_openai.get_text_response(
+         p_url              => p_config.get_string('url'),
+         p_api_key          => get_header_api_key(p_config.get_string('api_key')),
+         p_model            => p_config.get_string('model'),
+         p_system_context   => p_system_context,
+         p_history_messages => p_history_messages,
+         p_user_message     => p_user_message,
+         p_max_tokens       => nvl(p_max_tokens,
+                                  nvl(p_config.get_number('max_tokens'), gc_openai_max_tokens))
+      );
+   end request_openai;
 
    /**
     * @function get_system_context
-    * @description Builds provider-neutral context from bot instructions, stable
+    * @description Builds structured context from bot instructions, stable
     *              context, running summary, and recalled older messages.
     */
    function get_system_context (
@@ -228,11 +200,10 @@ create or replace package body cb_agent as
 
    /**
     * @function get_conversation_messages
-    * @description Loads unsummarized conversation rows as role/content JSON.
+    * @description Loads unsummarized non-system conversation rows as role/content JSON.
    */
    function get_conversation_messages (
-      p_bot_id            in number,
-      p_include_system_yn in varchar2
+      p_bot_id in number
    ) return clob is
       l_messages json_array_t;
    begin
@@ -244,7 +215,7 @@ create or replace package body cb_agent as
            from cb_chatbot_conversations
           where chatbot_id = p_bot_id
             and is_summarized = 'N'
-            and (p_include_system_yn = 'Y' or role <> 'system')
+            and role <> 'system'
           order by id
       )
       loop
@@ -390,32 +361,24 @@ create or replace package body cb_agent as
 
    /**
     * @function get_text_response
-    * @description Builds app context, dispatches through a provider object, and returns text.
+    * @description Builds app context and requests text using the configured OpenAI model.
     */
    function get_text_response (
-      p_signature_type       in varchar2,
-      p_url                  in varchar2,
-      p_api_key              in varchar2,
-      p_model                in varchar2,
+      p_model_id             in number,
       p_bot_id               in number,
       p_current_message_id   in number,
       p_recall_message_count in number default cb_agent_util.gc_recall_message_count,
       p_max_tokens           in number default null
    ) return clob is
-      l_signature_type    varchar2(30);
-      l_max_tokens        number;
+      l_config            json_object_t;
       l_system_context    clob;
       l_history_messages  clob;
       l_recalled_messages clob;
       l_message_embedding cb_chatbot_conversations.message_embedding%type;
-      l_provider          cb_provider_t;
       l_response          clob;
    begin
-      l_signature_type := normalize_signature_type(p_signature_type);
-      l_max_tokens := nvl(p_max_tokens, default_max_tokens(l_signature_type));
-
-      apex_debug.message('cb_agent.get_text_response signature: ' || l_signature_type);
-      apex_debug.message('cb_agent.get_text_response model: ' || p_model);
+      l_config := get_ai_model_config(p_model_id);
+      apex_debug.message('cb_agent.get_text_response model: ' || l_config.get_string('model'));
       apex_debug.message('cb_agent.get_text_response bot: ' || p_bot_id);
 
       l_message_embedding := get_current_message_embedding(
@@ -435,27 +398,15 @@ create or replace package body cb_agent as
       );
 
       l_history_messages := get_conversation_messages(
-         p_bot_id            => p_bot_id,
-         p_include_system_yn => 'N'
+         p_bot_id => p_bot_id
       );
 
-      l_provider := create_provider(
-         p_signature_type => l_signature_type,
-         p_url            => p_url,
-         p_api_key        => p_api_key,
-         p_model          => p_model,
-         p_max_tokens     => l_max_tokens
-      );
-
-      apex_debug.message(
-         'cb_agent.get_text_response provider: '
-         || l_provider.get_provider_name
-      );
-
-      l_response := l_provider.get_text_response(
+      l_response := request_openai(
+         p_config           => l_config,
          p_system_context   => l_system_context,
          p_history_messages => l_history_messages,
-         p_user_message     => null
+         p_user_message     => null,
+         p_max_tokens       => p_max_tokens
       );
 
       return l_response;
@@ -463,45 +414,6 @@ create or replace package body cb_agent as
       when others then
          apex_debug.error(
             'Unexpected error in cb_agent.get_text_response: '
-            || dbms_utility.format_error_stack
-         );
-         raise;
-   end get_text_response;
-
-   /**
-    * @function get_text_response
-    * @description Loads model provider details from cb_ai_models, then returns text.
-    */
-   function get_text_response (
-      p_model_id             in number,
-      p_bot_id               in number,
-      p_current_message_id   in number,
-      p_recall_message_count in number default cb_agent_util.gc_recall_message_count,
-      p_max_tokens           in number default null
-   ) return clob is
-      l_config         json_object_t := json_object_t();
-      l_signature_type varchar2(30);
-   begin
-      l_config := get_ai_model_config(p_model_id);
-      l_signature_type := normalize_signature_type(l_config.get_string('signature_type'));
-
-      return get_text_response(
-         p_signature_type       => l_signature_type,
-         p_url                  => l_config.get_string('url'),
-         p_api_key              => get_header_api_key(
-                                      p_signature_type => l_signature_type,
-                                      p_api_key        => l_config.get_string('api_key')
-                                   ),
-         p_model                => l_config.get_string('model'),
-         p_bot_id               => p_bot_id,
-         p_current_message_id   => p_current_message_id,
-         p_recall_message_count => p_recall_message_count,
-         p_max_tokens           => nvl(p_max_tokens, l_config.get_number('max_tokens'))
-      );
-   exception
-      when others then
-         apex_debug.error(
-            'Unexpected error in cb_agent.get_text_response by model ID: '
             || dbms_utility.format_error_stack
          );
          raise;
@@ -523,7 +435,6 @@ create or replace package body cb_agent as
       l_image_definition_prompt cb_chatbots.image_definition_prompt%type;
       l_config                  json_object_t := json_object_t();
       l_signature_type          varchar2(30);
-      l_provider                cb_provider_t;
       l_response                clob;
       l_response_sample         varchar2(32767);
       l_response_length         number;
@@ -586,24 +497,11 @@ create or replace package body cb_agent as
          end if;
 
          l_config := get_ai_model_config(l_image_model_id);
-         l_signature_type := normalize_signature_type(l_config.get_string('signature_type'));
-         l_effective_max_tokens := nvl(
-            l_config.get_number('max_tokens'),
-            default_max_tokens(l_signature_type)
-         );
+         l_signature_type := l_config.get_string('signature_type');
+         l_effective_max_tokens := nvl(l_config.get_number('max_tokens'), gc_openai_max_tokens);
 
-         l_provider := create_provider(
-            p_signature_type => l_signature_type,
-            p_url            => l_config.get_string('url'),
-            p_api_key        => get_header_api_key(
-                                  p_signature_type => l_signature_type,
-                                  p_api_key        => l_config.get_string('api_key')
-                               ),
-            p_model          => l_config.get_string('model'),
-            p_max_tokens     => l_effective_max_tokens
-         );
-
-         l_response := l_provider.get_text_response(
+         l_response := request_openai(
+            p_config           => l_config,
             p_system_context   => cb_agent_util.build_system_context(
                                      p_instructions => l_image_definition_prompt
                                   ),
@@ -695,16 +593,12 @@ create or replace package body cb_agent as
     *              appends the raw summary and flags included rows.
     */
    procedure create_summary (
-      p_signature_type             in varchar2,
-      p_url                        in varchar2,
-      p_api_key                    in varchar2,
-      p_model                      in varchar2,
+      p_model_id                   in number,
       p_bot_id                     in number,
       p_keep_latest_message_count  in number default 10,
       p_max_tokens                 in number default null
    ) is
-      l_signature_type            varchar2(30);
-      l_max_tokens                number;
+      l_config                    json_object_t;
       l_keep_latest_message_count number;
       l_summary_prompt            clob;
       l_current_summary           cb_chatbots.current_summary%type;
@@ -712,10 +606,8 @@ create or replace package body cb_agent as
       l_new_summary               clob;
       l_new_summary_sample        varchar2(32767 byte);
       l_max_message_id            cb_chatbot_conversations.id%type;
-      l_provider                  cb_provider_t;
    begin
-      l_signature_type := normalize_signature_type(p_signature_type);
-      l_max_tokens := nvl(p_max_tokens, default_max_tokens(l_signature_type));
+      l_config := get_ai_model_config(p_model_id);
       l_keep_latest_message_count := nvl(p_keep_latest_message_count, 10);
 
       if p_bot_id is null then
@@ -724,8 +616,7 @@ create or replace package body cb_agent as
          raise_application_error(-20001, 'Latest message count cannot be negative');
       end if;
 
-      apex_debug.message('cb_agent.create_summary signature: ' || l_signature_type);
-      apex_debug.message('cb_agent.create_summary model: ' || p_model);
+      apex_debug.message('cb_agent.create_summary model: ' || l_config.get_string('model'));
       apex_debug.message('cb_agent.create_summary bot: ' || p_bot_id);
 
       l_max_message_id := get_summary_max_message_id(
@@ -775,20 +666,14 @@ create or replace package body cb_agent as
             || l_summary_transcript;
       end if;
 
-      l_provider := create_provider(
-         p_signature_type => l_signature_type,
-         p_url            => p_url,
-         p_api_key        => p_api_key,
-         p_model          => p_model,
-         p_max_tokens     => l_max_tokens
-      );
-
-      l_new_summary := l_provider.get_text_response(
+      l_new_summary := request_openai(
+         p_config           => l_config,
          p_system_context   => cb_agent_util.build_system_context(
                                   p_instructions => l_summary_prompt
                                ),
          p_history_messages => null,
-         p_user_message     => l_summary_transcript
+         p_user_message     => l_summary_transcript,
+         p_max_tokens       => p_max_tokens
       );
 
       -- Allow multibyte characters in the sample; retain the full summary as a CLOB.
@@ -823,43 +708,6 @@ create or replace package body cb_agent as
       when others then
          apex_debug.error(
             'Unexpected error in cb_agent.create_summary: '
-            || dbms_utility.format_error_stack
-         );
-         raise;
-   end create_summary;
-
-   /**
-    * @procedure create_summary
-    * @description Loads model provider details from cb_ai_models, then creates a summary.
-    */
-   procedure create_summary (
-      p_model_id                   in number,
-      p_bot_id                     in number,
-      p_keep_latest_message_count  in number default 10,
-      p_max_tokens                 in number default null
-   ) is
-      l_config         json_object_t := json_object_t();
-      l_signature_type varchar2(30);
-   begin
-      l_config := get_ai_model_config(p_model_id);
-      l_signature_type := normalize_signature_type(l_config.get_string('signature_type'));
-
-      create_summary(
-         p_signature_type            => l_signature_type,
-         p_url                       => l_config.get_string('url'),
-         p_api_key                   => get_header_api_key(
-                                           p_signature_type => l_signature_type,
-                                           p_api_key        => l_config.get_string('api_key')
-                                        ),
-         p_model                     => l_config.get_string('model'),
-         p_bot_id                    => p_bot_id,
-         p_keep_latest_message_count => p_keep_latest_message_count,
-         p_max_tokens                => nvl(p_max_tokens, l_config.get_number('max_tokens'))
-      );
-   exception
-      when others then
-         apex_debug.error(
-            'Unexpected error in cb_agent.create_summary by model ID: '
             || dbms_utility.format_error_stack
          );
          raise;

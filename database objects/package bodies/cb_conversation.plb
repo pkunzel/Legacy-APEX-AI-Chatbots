@@ -69,26 +69,6 @@ create or replace package body cb_conversation as
    end is_nonblank;
 
    /**
-    * @function get_chatbot_image
-    * @description Returns the chatbot display image when it exists.
-    */
-   function get_chatbot_image (
-      p_chatbot_id in cb_chatbots.id%type
-   ) return cb_chatbots.image%type is
-      l_image cb_chatbots.image%type;
-   begin
-      select image
-        into l_image
-        from cb_chatbots
-       where id = p_chatbot_id;
-
-      return l_image;
-   exception
-      when no_data_found then
-         return null;
-   end get_chatbot_image;
-
-   /**
     * @function get_latest_user_message_id
     * @description Returns the newest live user-message identifier for a chatbot.
     */
@@ -129,8 +109,7 @@ create or replace package body cb_conversation as
       p_recall_message_count in number,
       p_max_tokens           in number
    ) is
-      l_reply             clob;
-      l_assistant_message cb_chatbot_conversations.message%type;
+      l_reply cb_chatbot_conversations.message%type;
    begin
       l_reply := cb_agent.get_text_response(
          p_model_id             => p_model_id,
@@ -140,8 +119,6 @@ create or replace package body cb_conversation as
          p_max_tokens           => p_max_tokens
       );
 
-      l_assistant_message := l_reply;
-
       insert into cb_chatbot_conversations (
          chatbot_id,
          role,
@@ -149,7 +126,7 @@ create or replace package body cb_conversation as
       ) values (
          p_chatbot_id,
          'assistant',
-         l_assistant_message
+         l_reply
       );
    end generate_and_store_reply;
 

@@ -11,11 +11,11 @@ create table "CB_AI_MODELS" (
    ,"DISPLAY" 'ID',"PRIMARYKEY" ),
    "NAME"           varchar2(150 char) not null enable annotations ( "DESCRIPTION" 'Display name for selecting this model configuration in APEX.'
    ,"DISPLAY" 'Name' ),
-   "SIGNATURE_TYPE" varchar2(30 char) not null enable annotations ( "DESCRIPTION" 'Provider signature family passed to CB_AGENT, such as OPENAI_COMPATIBLE or ANTHROPIC.'
+   "SIGNATURE_TYPE" varchar2(30 char) not null enable annotations ( "DESCRIPTION" 'Provider signature family passed to CB_AGENT, OPENAI, OPENAI_COMPATIBLE, or OPENAI_COMPAT.'
    ,"DISPLAY" 'Signature Type' ),
    "URL"            varchar2(4000 char) not null enable annotations ( "DESCRIPTION" 'Provider endpoint URL.'
    ,"DISPLAY" 'URL' ),
-   "API_KEY"        varchar2(4000 char) not null enable annotations ( "DESCRIPTION" 'Raw provider API secret. CB_AGENT formats provider-specific request headers at runtime.'
+   "API_KEY"        varchar2(4000 char) not null enable annotations ( "DESCRIPTION" 'API secret or Bearer header value. CB_AGENT formats Authorization at runtime.'
    ,"DISPLAY" 'API Key' ),
    "MODEL"          varchar2(150 char) not null enable annotations ( "DESCRIPTION" 'Provider model identifier.'
    ,"DISPLAY" 'Model' ),

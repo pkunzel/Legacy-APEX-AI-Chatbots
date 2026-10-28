@@ -1,29 +1,21 @@
 # AI Chatbots Database Project Map
 
-This is the entry point for the database-object documentation. The details are
-split by purpose so it is easier to tell current behavior from future plans and
-open work.
+Oracle Database / APEX 26.1 chatbot using configurable OpenAI-compatible Chat
+Completions endpoints. APEX exports and integration callers are maintained separately.
 
-## Start Here
+- [Current state](docs/current-state.md): source behavior and package ownership.
+- [Object map](docs/object-map.md): retained objects and installation order.
+- [Target state](docs/target-state.md): future work outside this refactor.
+- [TODO and risks](docs/todo-and-risks.md): pending validation and POC limitations.
+- [Deployment](deployment/README.md): audit, backup, package replacement, cleanup.
+- [Validation](tests/README.md): source checks and isolated SQL fixtures.
+- [CLOB integration](docs/clob-deployment.md): long-text boundaries and application checks.
 
-- [Current State](docs/current-state.md): what the Phase 1 database code is
-  expected to do now.
-- [Object Map](docs/object-map.md): tables, packages, types, triggers, and
-  install order.
-- [Target State](docs/target-state.md): where the proof of concept is intended
-  to go after the current phase.
-- [TODO And Risks](docs/todo-and-risks.md): missing work, known conflicts,
-  bugs, and open decisions.
+`CB_CONVERSATION` owns persistence and automatic summary orchestration.
+`CB_AGENT` owns context, generation, summaries, and image enrichment.
+`CB_MEMORY` owns embedding/recall. Generation calls `CB_ADAPTER_OPENAI` directly,
+with JSON/HTTP helpers in `CB_AGENT_UTIL`. No provider hierarchy or Claude adapter.
 
-## Current Phase
-
-Phase 1 is focused on database objects and business rules for an Oracle
-Database / APEX-oriented chatbot proof of concept.
-
-The current goal is to allow a caller to create multiple chatbots, talk to each
-bot, persist user and assistant messages, summarize older conversation rows into
-memory, and recall summarized memory through vectors. The APEX application layer
-is intentionally not stored here yet.
-
-For the current implementation, raw database-stored credentials are accepted
-proof-of-concept scaffolding rather than production-ready security.
+The agent now takes model IDs only. Removing former overloads is breaking:
+external caller audit is pending and blocks deployment. Runtime compilation and
+APEX verification are pending. Raw database credentials remain POC scaffolding.

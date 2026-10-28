@@ -1,6 +1,6 @@
 /**
  * @file cb_agent_util.plb
- * @description Shared internal helpers for bot provider adapter packages.
+ * @description Shared JSON, context, validation, and OpenAI HTTP helpers.
  * @module cb_agent_util
  * @dependencies APEX_WEB_SERVICE, APEX_DEBUG, DBMS_LOB, DBMS_UTILITY,
  *               JSON_OBJECT_T, JSON_ARRAY_T
@@ -9,6 +9,30 @@
 create or replace package body cb_agent_util as
 
    gc_content_type constant varchar2(50) := 'application/json';
+
+   /**
+    * @constant gc_context_instructions
+    * @description JSON key for stable chatbot instructions.
+    */
+   gc_context_instructions constant varchar2(30) := 'instructions';
+
+   /**
+    * @constant gc_context_global_context
+    * @description JSON key for chatbot-level stable context.
+    */
+   gc_context_global_context constant varchar2(30) := 'global_context';
+
+   /**
+    * @constant gc_context_conversation_summary
+    * @description JSON key for the running conversation summary.
+    */
+   gc_context_conversation_summary constant varchar2(30) := 'conversation_summary';
+
+   /**
+    * @constant gc_context_retrieved_context
+    * @description JSON key for per-request retrieved conversation memory.
+    */
+   gc_context_retrieved_context constant varchar2(30) := 'retrieved_context';
 
    /**
     * @function format_error_message
@@ -188,7 +212,7 @@ create or replace package body cb_agent_util as
 
    /**
     * @function build_system_context
-    * @description Builds provider-neutral system context as one JSON object.
+    * @description Builds structured system context as one JSON object.
     */
    function build_system_context (
       p_instructions         in clob,
@@ -209,11 +233,10 @@ create or replace package body cb_agent_util as
 
    /**
     * @function parse_system_context
-    * @description Parses provider-neutral system-context JSON.
+    * @description Parses structured system-context JSON.
     */
    function parse_system_context (
-      p_system_context in clob,
-      p_package_name   in varchar2
+      p_system_context in clob
    ) return json_object_t is
       l_system_context json_object_t;
    begin
@@ -226,15 +249,11 @@ create or replace package body cb_agent_util as
    exception
       when others then
          apex_debug.error(
-            'Invalid system-context JSON for '
-            || p_package_name
-            || '. Request payload was not created: '
+            'Invalid system-context JSON for cb_agent_util. Request payload was not created: '
             || dbms_utility.format_error_stack
          );
          raise_application_error(-20003, format_error_message(
-            to_clob('') || 'Invalid system-context JSON passed to '
-            || p_package_name
-            || ': '
+            to_clob('Invalid system-context JSON passed to cb_agent_util: ')
             || sqlerrm
          ));
    end parse_system_context;
@@ -250,8 +269,7 @@ create or replace package body cb_agent_util as
       l_context      clob;
    begin
       l_context_json := parse_system_context(
-         p_system_context => p_system_context,
-         p_package_name   => 'cb_agent_util'
+         p_system_context => p_system_context
       );
 
       l_context := append_context_section(
@@ -280,58 +298,28 @@ create or replace package body cb_agent_util as
 
    /**
     * @function make_api_request
-    * @description Sends a JSON POST request with provider-specific headers.
+    * @description Sends an OpenAI JSON POST with fixed headers.
     */
    function make_api_request (
-      p_url                  in varchar2,
-      p_api_key              in varchar2,
-      p_clob_request         in clob,
-      p_provider_name        in varchar2,
-      p_api_key_header_name  in varchar2,
-      p_extra_header_01_name in varchar2 default null,
-      p_extra_header_01_value in varchar2 default null,
-      p_extra_header_02_name in varchar2 default null,
-      p_extra_header_02_value in varchar2 default null
+      p_url          in varchar2,
+      p_api_key      in varchar2,
+      p_clob_request in clob
    ) return clob is
       l_clob_response clob;
       l_status_code   number;
    begin
       if p_clob_request is null then
          raise_application_error(-20001, 'Request body cannot be null');
-      elsif p_api_key_header_name is null then
-         raise_application_error(-20001, 'API key header name cannot be null');
       end if;
 
       apex_web_service.clear_request_headers;
 
-      if p_extra_header_02_name is not null then
-         apex_web_service.set_request_headers(
-            p_name_01  => 'Content-Type',
-            p_value_01 => gc_content_type,
-            p_name_02  => p_api_key_header_name,
-            p_value_02 => p_api_key,
-            p_name_03  => p_extra_header_01_name,
-            p_value_03 => p_extra_header_01_value,
-            p_name_04  => p_extra_header_02_name,
-            p_value_04 => p_extra_header_02_value
-         );
-      elsif p_extra_header_01_name is not null then
-         apex_web_service.set_request_headers(
-            p_name_01  => 'Content-Type',
-            p_value_01 => gc_content_type,
-            p_name_02  => p_api_key_header_name,
-            p_value_02 => p_api_key,
-            p_name_03  => p_extra_header_01_name,
-            p_value_03 => p_extra_header_01_value
-         );
-      else
-         apex_web_service.set_request_headers(
-            p_name_01  => 'Content-Type',
-            p_value_01 => gc_content_type,
-            p_name_02  => p_api_key_header_name,
-            p_value_02 => p_api_key
-         );
-      end if;
+      apex_web_service.set_request_headers(
+         p_name_01  => 'Content-Type',
+         p_value_01 => gc_content_type,
+         p_name_02  => 'Authorization',
+         p_value_02 => p_api_key
+      );
 
       l_clob_response := apex_web_service.make_rest_request(
          p_url         => p_url,
@@ -343,7 +331,7 @@ create or replace package body cb_agent_util as
 
       if l_status_code >= 400 then
          raise_application_error(-20002, format_error_message(
-            to_clob('') || p_provider_name
+            to_clob('OpenAI-compatible')
             || ' API request failed with status '
             || l_status_code
             || ': '
@@ -355,9 +343,7 @@ create or replace package body cb_agent_util as
    exception
       when others then
          apex_debug.error(
-            'Error in cb_agent_util.make_api_request for '
-            || p_provider_name
-            || ': '
+            'Error in cb_agent_util.make_api_request for OpenAI-compatible: '
             || dbms_utility.format_error_stack
          );
          raise;

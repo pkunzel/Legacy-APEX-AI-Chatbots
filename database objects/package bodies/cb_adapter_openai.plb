@@ -8,7 +8,7 @@
  *        1. Flatten generic system context and convert it with history/user inputs into OpenAI messages.
  *        2. POST the request through shared utility HTTP handling.
  *        3. Extract choices[0].message.content from the response.
- *        The package is called by cb_openai_provider_t, not directly by the facade.
+ *        The package is called directly by CB_AGENT.
  */
 create or replace package body cb_adapter_openai as
 
@@ -165,7 +165,7 @@ create or replace package body cb_adapter_openai as
 
    /**
     * @function get_text_response
-    * @description Adapter algorithm entry point used by cb_openai_provider_t.
+    * @description Adapter algorithm entry point used directly by CB_AGENT.
     */
    function get_text_response (
       p_url              in varchar2,
@@ -197,9 +197,7 @@ create or replace package body cb_adapter_openai as
       l_response := cb_agent_util.make_api_request(
          p_url                 => p_url,
          p_api_key             => p_api_key,
-         p_clob_request        => l_payload,
-         p_provider_name       => 'OpenAI-compatible',
-         p_api_key_header_name => 'Authorization'
+         p_clob_request        => l_payload
       );
 
       return parse_response(l_response);

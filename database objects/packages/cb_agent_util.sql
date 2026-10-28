@@ -1,10 +1,10 @@
 /**
  * @file cb_agent_util.sql
- * @description Shared internal helpers for bot provider adapter packages.
+ * @description Shared JSON, context, validation, and OpenAI HTTP helpers.
  * @module cb_agent_util
  * @dependencies APEX_WEB_SERVICE, APEX_DEBUG, DBMS_LOB, DBMS_UTILITY,
  *               JSON_OBJECT_T, JSON_ARRAY_T
- * @notes Utility package for provider adapters. Not intended as an app-facing API.
+ * @notes Utility package for conversation, memory, and OpenAI calls. Not intended as an app-facing API.
  */
 create or replace package cb_agent_util as
 
@@ -20,30 +20,6 @@ create or replace package cb_agent_util as
     * @returns VARCHAR2 containing the longest prefix fitting the exception limit.
     */
    function format_error_message(p_message in clob) return varchar2;
-
-   /**
-    * @constant gc_context_instructions
-    * @description JSON key for stable chatbot instructions.
-    */
-   gc_context_instructions constant varchar2(30) := 'instructions';
-
-   /**
-    * @constant gc_context_global_context
-    * @description JSON key for chatbot-level stable context.
-    */
-   gc_context_global_context constant varchar2(30) := 'global_context';
-
-   /**
-    * @constant gc_context_conversation_summary
-    * @description JSON key for the running conversation summary.
-    */
-   gc_context_conversation_summary constant varchar2(30) := 'conversation_summary';
-
-   /**
-    * @constant gc_context_retrieved_context
-    * @description JSON key for per-request retrieved conversation memory.
-    */
-   gc_context_retrieved_context constant varchar2(30) := 'retrieved_context';
 
     /**
     * @procedure validate_provider_inputs
@@ -100,7 +76,7 @@ create or replace package cb_agent_util as
 
    /**
     * @function build_system_context
-    * @description Builds provider-neutral system context as one JSON object.
+    * @description Builds structured system context as one JSON object.
     * @param p_instructions Stable chatbot or task instructions.
     * @param p_global_context Optional chatbot-level stable context.
     * @param p_conversation_summary Optional running conversation summary.
@@ -115,21 +91,9 @@ create or replace package cb_agent_util as
    ) return clob;
 
    /**
-    * @function parse_system_context
-    * @description Parses provider-neutral system-context JSON.
-    * @param p_system_context JSON object CLOB to parse.
-    * @param p_package_name Package name included in validation errors.
-    * @returns Parsed JSON object, or an empty object when input is null.
-    */
-   function parse_system_context (
-      p_system_context in clob,
-      p_package_name   in varchar2
-   ) return json_object_t;
-
-   /**
     * @function flatten_system_context
     * @description Formats structured system context as one labeled text prompt.
-    * @param p_system_context Provider-neutral system-context JSON.
+    * @param p_system_context Structured system-context JSON.
     * @returns CLOB containing populated sections in their defined order.
     */
    function flatten_system_context (
@@ -138,29 +102,16 @@ create or replace package cb_agent_util as
 
     /**
     * @function make_api_request
-    * @description Sends a JSON POST request with provider-specific API key header
-    *              and up to two optional extra headers.
+    * @description Sends an OpenAI JSON POST with Content-Type and Authorization headers.
     * @param p_url Provider endpoint URL.
     * @param p_api_key Provider credential/header value.
     * @param p_clob_request JSON request payload.
-    * @param p_provider_name Provider name used in diagnostics.
-    * @param p_api_key_header_name HTTP header name for p_api_key.
-    * @param p_extra_header_01_name Optional first extra HTTP header name.
-    * @param p_extra_header_01_value Optional first extra HTTP header value.
-    * @param p_extra_header_02_name Optional second extra HTTP header name.
-    * @param p_extra_header_02_value Optional second extra HTTP header value.
     * @returns CLOB containing the HTTP response body or provider error diagnostics.
     */
    function make_api_request (
-      p_url                  in varchar2,
-      p_api_key              in varchar2,
-      p_clob_request         in clob,
-      p_provider_name        in varchar2,
-      p_api_key_header_name  in varchar2,
-      p_extra_header_01_name in varchar2 default null,
-      p_extra_header_01_value in varchar2 default null,
-      p_extra_header_02_name in varchar2 default null,
-      p_extra_header_02_value in varchar2 default null
+      p_url          in varchar2,
+      p_api_key      in varchar2,
+      p_clob_request in clob
    ) return clob;
 
 end cb_agent_util;

@@ -11,6 +11,7 @@ set define off
 set serveroutput on
 set sqlblanklines on
 whenever sqlerror exit failure rollback
+whenever oserror exit failure rollback
 
 select sys_context('USERENV', 'SESSION_USER') as session_user,
        sys_context('USERENV', 'CURRENT_SCHEMA') as current_schema
@@ -43,18 +44,11 @@ end;
 @@"../database objects/packages/cb_agent_util.sql"
 @@"../database objects/packages/cb_memory.sql"
 @@"../database objects/packages/cb_adapter_openai.sql"
-@@"../database objects/packages/cb_adapter_claude.sql"
-@@"../database objects/types/cb_provider_t.sql"
-@@"../database objects/types/cb_openai_provider_t.sql"
-@@"../database objects/types/cb_claude_provider_t.sql"
 @@"../database objects/packages/cb_agent.sql"
 @@"../database objects/packages/cb_conversation.sql"
 @@"../database objects/package bodies/cb_agent_util.plb"
 @@"../database objects/package bodies/cb_memory.plb"
 @@"../database objects/package bodies/cb_adapter_openai.plb"
-@@"../database objects/package bodies/cb_adapter_claude.plb"
-@@"../database objects/type bodies/cb_openai_provider_t.plb"
-@@"../database objects/type bodies/cb_claude_provider_t.plb"
 @@"../database objects/package bodies/cb_agent.plb"
 @@"../database objects/package bodies/cb_conversation.plb"
 @@"../database objects/triggers/cb_chatbot_conversations_biu.sql"
