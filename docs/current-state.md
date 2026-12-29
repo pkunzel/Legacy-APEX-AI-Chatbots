@@ -24,12 +24,17 @@ then unsummarized history excluding system rows. The first four remain structure
 JSON flattened into one system message. The current user is already in history,
 so chat passes no additional user text.
 
-Recall defaults to 14 same-bot summarized rows with non-null text/embeddings.
+Recall defaults to five same-bot summarized matches with embeddings. Each adds
+its immediate same-bot neighbors in ID order if summarized, even without vectors.
+Overlaps are returned once. The count parameter limits matches before expansion.
 Similarity selects candidates and ID order preserves presentation. CLOB
 role/content JSON retains user/assistant attribution and escaping.
 
 The public agent surface is model-ID `get_text_response` and `create_summary`
-plus `populate_latest_image_definition`, with retained parameter names/types.
+plus `populate_latest_image_definition` and `extract_message_metadata`.
+Extraction uses the running summary and live history to resolve references
+before each new message insert. Direct inserts can supply JSON or omit it.
+Changing only the text clears stale metadata. Metadata-only edits re-embed.
 Former direct-parameter overloads and Claude-only constants are removed.
 OpenAI constants remain public. The model loader is private and returns
 `JSON_OBJECT_T`. It accepts trimmed/uppercased `OPENAI`, `OPENAI_COMPATIBLE`,

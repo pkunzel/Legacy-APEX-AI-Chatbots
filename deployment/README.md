@@ -75,12 +75,12 @@ Only after the audit is complete, backup verified, and activity paused:
 These flags are user attestations, not automated proof of the external audit.
 Leave the audit pending and do not invoke them while callers remain unverified.
 
-Installation replaces utility spec/body, OpenAI adapter spec/body, then agent
-spec/body, then installs the cleaned conversation body after recompiling its
-specification. It recompiles the memory package and both triggers,
-lists errors/status, and rejects missing or invalid retained objects.
-Existing trigger enabled state is preserved by compilation. No table creation,
-table-data edits, credential edits, or model-row migration is performed.
+Installation requires the conversation trigger enabled. It adds nullable
+`MESSAGE_METADATA` (JSON-constrained CLOB), replaces utility, memory, adapter
+and agent packages, recompiles the conversation specification, replaces its
+body and conversation trigger, then recompiles the image trigger and checks
+object validity. No historical rows are re-embedded. Restoring the saved
+definitions leaves the additive column in place.
 Fresh-install model-table annotation wording is not applied to existing tables.
 
 Cleanup rechecks dependencies after package replacement. It rejects unexpected

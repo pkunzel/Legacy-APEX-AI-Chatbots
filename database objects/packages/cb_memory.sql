@@ -31,7 +31,7 @@ create or replace package cb_memory as
     * @description Returns summarized conversation messages relevant to the query embedding.
     * @param p_bot_id Chatbot identifier from cb_chatbots.
     * @param p_query_embedding Current user-message embedding.
-    * @param p_max_messages Maximum number of recalled messages to return; default 14.
+    * @param p_max_messages Maximum matches before adding adjacent summarized messages. Default 5.
     * @returns CLOB containing a role/content JSON array in ID order, selected by
     *          semantic similarity, or null when no recalled messages exist.
     */

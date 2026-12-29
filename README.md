@@ -21,12 +21,18 @@ outside this refactor. Compatible endpoints remain configurable.
 
 Chat context is ordered: bot prompt, global context, running summary, recalled
 summarized messages, unsummarized history. The first four remain structured
-JSON, flattened into one system message. Recall defaults to 14 same-chatbot
-summarized rows, selected by similarity and presented in ID order with original
+JSON, flattened into one system message. Recall defaults to five same-chatbot
+summarized matches by cosine distance. Each adds its immediate predecessor
+and successor when summarized. Results are deduplicated and shown in ID order with original
 speaker roles and historical attribution guidance.
 
 `CB_CONVERSATION.submit_turn` saves a supplied user message and the generated
 assistant CLOB. Blank input regenerates a reply for the latest user row.
+For each new user or assistant message the chat model extracts a flat JSON
+object of contextual references into `MESSAGE_METADATA` (two extra requests per
+normal turn, one on regeneration). The trigger embeds the original text plus
+a newline and the JSON. Empty or invalid results and extraction failures fall
+back to text alone. Historical vectors are unchanged.
 After a successful reply, at 30 or more unsummarized rows it summarizes older
 rows, keeping the newest 12. Automatic summary uses the current chat model,
 omitting the chat-specific token override. Failure rolls back only summary
@@ -63,7 +69,7 @@ Retained agent entry points are:
 ```sql
 cb_agent.get_text_response(
    p_model_id, p_bot_id, p_current_message_id,
-   p_recall_message_count default 14, p_max_tokens default null
+   p_recall_message_count default 5, p_max_tokens default null
 ) return clob
 
 cb_agent.create_summary(
@@ -105,7 +111,7 @@ service `db_onnx_model` must return 384 FLOAT32 dimensions.
 
 Use the [tracked deployment procedure](deployment/README.md) for upgrades;
 do not rerun table creation. The model-table source change only revises fresh
-installation annotations; no table/data migration is included.
+installation annotations. The upgrade adds the nullable conversation metadata column.
 
 The external APEX/caller audit is **pending** and blocks deployment. Oracle
 compilation, fixture execution, and APEX checks were not performed in this

@@ -183,7 +183,7 @@ begin
       'Summary flag updates do not regenerate embeddings');
    l_recall := cb_memory.get_recalled_messages(l_bot_id, l_original_embedding);
    l_recalled_array := json_array_t.parse(l_recall);
-   assert_true(l_recalled_array.get_size = 14, 'Summarized original rows remain recallable');
+   assert_true(l_recalled_array.get_size = 6, 'Five tied hits plus one distinct summarized neighbor');
    select count(*) into l_count from cb_chatbot_conversations
    where chatbot_id = l_other_bot_id and is_summarized = 'N';
    assert_true(l_count = 31, 'Another chatbot above threshold is untouched');

@@ -231,9 +231,35 @@ begin
    dbms_output.put_line('PASS manual and automatic summary token precedence');
 
    reset_bot;
+   cb_conversation.submit_turn(l_model_id, l_bot_id, 'Order 45892');
+   select count(*) into l_count from cb_chatbot_conversations
+    where chatbot_id = l_bot_id and json_value(message_metadata, '$.order_id') = '45892'
+      and message_embedding is not null;
+   assert_true(l_count = 2 and dbms_lob.compare(cb_auto_summary_test_control.g_embedding_input,
+      to_clob(cb_auto_summary_test_control.gc_reply) || chr(10) || '{"order_id":"45892"}') = 0,
+      'Both speakers enriched and embedding input includes metadata');
+   update cb_chatbot_conversations set message_metadata = '{"order_id":"77"}'
+    where chatbot_id = l_bot_id and role = 'user';
+   assert_true(dbms_lob.compare(cb_auto_summary_test_control.g_embedding_input,
+      to_clob('Order 45892') || chr(10) || '{"order_id":"77"}') = 0,
+      'Metadata-only update refreshes embedding without changing original text');
+   reset_bot;
+   cb_auto_summary_test_control.g_metadata_response := 'invalid JSON';
+   cb_conversation.submit_turn(l_model_id, l_bot_id, 'No references');
+   select count(*) into l_count from cb_chatbot_conversations
+    where chatbot_id = l_bot_id and message_metadata is null and message_embedding is not null;
+   assert_true(l_count = 2 and dbms_lob.compare(cb_auto_summary_test_control.g_embedding_input,
+      to_clob(cb_auto_summary_test_control.gc_reply)) = 0, 'Malformed metadata falls back to raw text');
+   dbms_output.put_line('PASS enriched embeddings and text fallback');
+
+   reset_bot;
    update cb_chatbots set global_context = 'GLOBAL_CONTEXT_MARKER',
       current_summary = 'RUNNING_SUMMARY_MARKER' where id = l_bot_id;
    for i in 1 .. 16 loop
+      if i = 8 then
+         insert into cb_chatbot_conversations(chatbot_id, role, message, is_summarized)
+         values(l_other_bot_id, 'user', 'INTERLEAVED_OTHER_BOT', 'Y');
+      end if;
       insert into cb_chatbot_conversations(chatbot_id, role, message, is_summarized)
       values(l_bot_id, case when mod(i, 2) = 1 then 'user' else 'assistant' end,
          'Recalled ' || i || ' "quoted" ' || chr(10), 'Y');
@@ -268,15 +294,31 @@ begin
       'Recall attribution, bot isolation, and live/history separation');
    -- The recalled JSON array follows the attribution paragraph in the system message.
    l_recall := json_array_t.parse(dbms_lob.substr(l_text, 30000, dbms_lob.instr(l_text, '[{')));
-   assert_true(l_recall.get_size = 14, 'Default recall selects only fourteen summarized rows');
-   for i in 0 .. 13 loop
+   assert_true(l_recall.get_size = 6, 'Five adjacent hits expand to six distinct summarized rows');
+   for i in 0 .. 5 loop
       l_recall_message := json_object_t(l_recall.get(i));
       assert_true(l_recall_message.get_string('role') =
-         case when mod(i + 3, 2) = 1 then 'user' else 'assistant' end
+         case when mod(i + 11, 2) = 1 then 'user' else 'assistant' end
          and dbms_lob.compare(l_recall_message.get_clob('content'),
-            to_clob('Recalled ' || (i + 3) || ' "quoted" ' || chr(10))) = 0,
+            to_clob('Recalled ' || (i + 11) || ' "quoted" ' || chr(10))) = 0,
          'Recalled speaker and escaped content in ID order');
    end loop;
+   -- Leave only one eligible hit. Both adjacent rows still provide context.
+   update cb_chatbot_conversations set message_embedding = null
+    where chatbot_id = l_bot_id and is_summarized = 'Y'
+      and dbms_lob.instr(message, 'Recalled 8 ') = 0;
+   declare
+      l_query cb_chatbot_conversations.message_embedding%type;
+   begin
+      select message_embedding into l_query from cb_chatbot_conversations where id = l_user_id;
+      l_recall := json_array_t.parse(cb_memory.get_recalled_messages(l_bot_id, l_query, 1));
+      assert_true(l_recall.get_size = 3, 'One hit has both neighbors');
+      for i in 0 .. 2 loop
+         l_recall_message := json_object_t(l_recall.get(i));
+         assert_true(dbms_lob.instr(l_recall_message.get_clob('content'),
+            'Recalled ' || (7 + i) || ' ') = 1, 'Immediate neighbors in chronological order');
+      end loop;
+   end;
    l_message := json_object_t(l_messages.get(1));
    assert_true(l_message.get_string('role') = 'assistant' and
       l_message.get_string('content') = 'LIVE_ASSISTANT_MARKER', 'Live assistant attribution');

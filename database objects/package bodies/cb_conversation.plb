@@ -110,6 +110,7 @@ create or replace package body cb_conversation as
       p_max_tokens           in number
    ) is
       l_reply cb_chatbot_conversations.message%type;
+      l_metadata clob;
    begin
       l_reply := cb_agent.get_text_response(
          p_model_id             => p_model_id,
@@ -119,14 +120,17 @@ create or replace package body cb_conversation as
          p_max_tokens           => p_max_tokens
       );
 
+      l_metadata := cb_agent.extract_message_metadata(p_model_id, p_chatbot_id, 'assistant', l_reply);
       insert into cb_chatbot_conversations (
          chatbot_id,
          role,
-         message
+         message,
+         message_metadata
       ) values (
          p_chatbot_id,
          'assistant',
-         l_reply
+         l_reply,
+         l_metadata
       );
    end generate_and_store_reply;
 
@@ -212,18 +216,22 @@ create or replace package body cb_conversation as
       p_max_tokens           in number default null
    ) is
       l_user_message_id cb_chatbot_conversations.id%type;
+      l_metadata clob;
    begin
       validate_chatbot(p_chatbot_id);
 
       if is_nonblank(p_user_message) then
+         l_metadata := cb_agent.extract_message_metadata(p_model_id, p_chatbot_id, 'user', p_user_message);
          insert into cb_chatbot_conversations (
             chatbot_id,
             role,
-            message
+            message,
+            message_metadata
          ) values (
             p_chatbot_id,
             'user',
-            p_user_message
+            p_user_message,
+            l_metadata
          )
          returning id into l_user_message_id;
       else

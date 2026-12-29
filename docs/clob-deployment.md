@@ -1,7 +1,7 @@
 # CLOB deployment and verification
 
 The OpenAI-only refactor assumes conversation `MESSAGE` is already CLOB.
-No table migration or embedding-storage change is included. Use the
+The upgrade adds nullable JSON metadata in a CLOB and retains the existing vector column. Use the
 [tracked upgrade procedure](../deployment/README.md). Earlier files under ignored
 `database objects/migrations/` are not part of this tracked installation.
 

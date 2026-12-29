@@ -41,6 +41,8 @@ create or replace package cb_auto_summary_test_control as
    g_summary_model varchar2(150);
    g_chat_tokens number;
    g_summary_tokens number;
+   g_embedding_input clob;
+   g_metadata_response clob := '{"order_id":"45892"}';
    g_embedding_calls number := 0;
    g_debug_errors number := 0;
    g_fail_logs boolean := false;
@@ -74,6 +76,8 @@ create or replace package body cb_auto_summary_test_control as
       g_summary_model := null;
       g_chat_tokens := null;
       g_summary_tokens := null;
+      g_embedding_input := null;
+      g_metadata_response := '{"order_id":"45892"}';
       g_embedding_calls := 0;
       g_debug_errors := 0;
       g_fail_logs := false;
@@ -124,6 +128,7 @@ create or replace package body apex_ai as
    begin
       cb_auto_summary_test_control.g_embedding_calls :=
          cb_auto_summary_test_control.g_embedding_calls + 1;
+      cb_auto_summary_test_control.g_embedding_input := p_value;
       select to_vector('[' || rtrim(rpad('1,', 768, '1,'), ',') || ']', 384, float32)
       into l_vector from dual;
       return l_vector;
@@ -199,7 +204,9 @@ create or replace package body apex_web_service as
       l_is_image := dbms_lob.instr(l_system_text,
          cb_auto_summary_test_control.gc_image_prompt) > 0;
       g_status_code := 200;
-      if l_is_summary then
+      if dbms_lob.instr(l_system_text, 'Extract message references.') = 1 then
+         l_text := cb_auto_summary_test_control.g_metadata_response;
+      elsif l_is_summary then
          cb_auto_summary_test_control.g_summary_calls :=
             cb_auto_summary_test_control.g_summary_calls + 1;
          cb_auto_summary_test_control.g_summary_body := p_body;

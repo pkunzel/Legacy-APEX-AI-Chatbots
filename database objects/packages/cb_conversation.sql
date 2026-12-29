@@ -24,7 +24,7 @@ create or replace package cb_conversation as
     * @param p_model_id AI model configuration ID from cb_ai_models.
     * @param p_chatbot_id Chatbot identifier from cb_chatbots.
     * @param p_user_message Complete CLOB user message, or null/blank to regenerate.
-    * @param p_recall_message_count Number of summarized messages to recall. Default: 14.
+    * @param p_recall_message_count Number of summarized messages to recall. Default: 5 matches before adding neighbors.
     * @param p_max_tokens Optional provider response token limit.
     */
    procedure submit_turn (

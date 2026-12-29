@@ -79,8 +79,8 @@ def main():
 
     check(agent.lower().count("cb_adapter_openai.get_text_response(") == 1,
           "One private adapter request boundary")
-    check(len(re.findall(r":=\s*request_openai\(", agent, re.I)) == 3,
-          "Chat, summary, and image share the request helper")
+    check(len(re.findall(r":=\s*request_openai\(", agent, re.I)) == 4,
+          "Chat, metadata, summary, and image share the request helper")
     check("request_openai" not in agent_spec, "Request helper remains private")
     check("normalize_signature_type(l_config.get_string('signature_type'))" in agent,
           "Validate model signature while loading configuration")
@@ -116,13 +116,17 @@ def main():
     check(not re.search(r"apex_debug\.\w+\([^;]*api_key", agent + util + adapter, re.I | re.S),
           "No credential debug statements")
 
-    # These paths own the behavior the refactor must preserve byte-for-byte.
+    memory = read("database objects/package bodies/cb_memory.plb")
+    trigger = read("database objects/triggers/cb_chatbot_conversations_biu.sql")
+    check("gc_recall_message_count constant pls_integer := 5;" in util_spec, "Default five hits")
+    for token in ("lag(id)", "lead(id)", "fetch first p_max_messages rows only",
+                  "c.is_summarized = 'Y'", "c.chatbot_id = p_bot_id", "order by c.id"):
+        check(token in memory, f"Neighbor expansion: {token}")
+    check("updating('MESSAGE_METADATA')" in trigger and "chr(10) || :new.message_metadata" in trigger,
+          "Re-embed when references change")
+    check("message_metadata is json strict" in read("database objects/tables/cb_chatbot_conversations.sql"),
+          "Constrain stored JSON")
     for path in (
-        "database objects/packages/cb_conversation.sql",
-        "database objects/packages/cb_memory.sql",
-        "database objects/package bodies/cb_memory.plb",
-        "database objects/tables/cb_chatbot_conversations.sql",
-        "database objects/triggers/cb_chatbot_conversations_biu.sql",
         "database objects/triggers/cb_chatbot_images_biu.sql",
     ):
         prior = subprocess.run(["git", "show", f"HEAD:{path}"], cwd=ROOT, check=True,
@@ -130,13 +134,15 @@ def main():
         check(read(path) == prior, f"Preserved {path}")
 
     conversation = read("database objects/package bodies/cb_conversation.plb")
+    check(conversation.count("cb_agent.extract_message_metadata(") == 2,
+          "Extract metadata for user and assistant inserts")
     original_conversation = subprocess.run(
         ["git", "show", "HEAD:database objects/package bodies/cb_conversation.plb"],
         cwd=ROOT, check=True, capture_output=True, encoding="utf-8",
     ).stdout
     for member in (
         "validate_chatbot", "clear_live_conversation", "is_nonblank",
-        "get_latest_user_message_id", "summarize_if_needed", "submit_turn",
+        "get_latest_user_message_id", "summarize_if_needed",
         "get_current_image_blob", "archive_chat", "clear_conversation",
     ):
         pattern = rf"   (?:function|procedure) {member}\s*\(.*?   end {member};"
@@ -144,6 +150,12 @@ def main():
         after = re.search(pattern, conversation, re.S)
         check(before is not None and after is not None and before[0] == after[0],
               f"Preserved conversation behavior: {member}")
+
+    submit = conversation[conversation.index("   procedure submit_turn ("):conversation.index("   end submit_turn;")]
+    for token in ("validate_chatbot(p_chatbot_id)", "if is_nonblank(p_user_message)",
+                  "returning id into l_user_message_id", "get_latest_user_message_id(",
+                  "generate_and_store_reply(", "summarize_if_needed("):
+        check(token in submit, f"Turn lifecycle: {token}")
 
     # A private routine must have a caller beyond its declaration and END name.
     for path in (ROOT / "database objects/package bodies").glob("*.plb"):

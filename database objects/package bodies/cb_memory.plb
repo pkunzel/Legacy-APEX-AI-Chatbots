@@ -103,7 +103,7 @@ create or replace package body cb_memory as
 
    /**
     * @function get_recalled_messages
-    * @description Selects relevant summarized messages by similarity and returns
+    * @description Selects relevant summarized messages by similarity, adds immediate neighbors and returns
     *              role/content JSON in ID order, preserving speaker attribution.
     */
    function get_recalled_messages (
@@ -122,25 +122,29 @@ create or replace package body cb_memory as
       end if;
 
       for rec in (
-         select role,
-                message
-           from (
-              select id, role, message
-                from (
-                   select id,
-                          role,
-                          message,
-                          vector_distance(message_embedding, p_query_embedding, cosine) distance
-                     from cb_chatbot_conversations
-                    where chatbot_id = p_bot_id
-                      and is_summarized = 'Y'
-                      and message is not null
-                      and message_embedding is not null
-                    order by distance, id desc
-                )
-               where rownum <= p_max_messages
-           )
-          order by id
+         with history as (
+            select id, is_summarized, message_embedding,
+                   lag(id) over (order by id) prev_id,
+                   lead(id) over (order by id) next_id
+              from cb_chatbot_conversations
+             where chatbot_id = p_bot_id
+         ), hits as (
+            select id, prev_id, next_id
+              from history
+             where is_summarized = 'Y'
+               and message_embedding is not null
+             order by vector_distance(message_embedding, p_query_embedding, cosine), id desc
+             fetch first p_max_messages rows only
+         )
+         select c.role, c.message
+           from cb_chatbot_conversations c
+          where c.chatbot_id = p_bot_id
+            and c.is_summarized = 'Y'
+            and exists (
+               select 1 from hits h
+                where c.id in (h.prev_id, h.id, h.next_id)
+            )
+          order by c.id
       )
       loop
          l_messages := cb_agent_util.append_message(

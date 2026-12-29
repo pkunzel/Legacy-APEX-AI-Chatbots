@@ -9,9 +9,9 @@
 create or replace package cb_agent_util as
 
    /** @constant gc_recall_message_count
-    * @description Default recalled-message count for every recall entry point.
+    * @description Default semantic match count before neighbor expansion for every recall entry point.
     */
-   gc_recall_message_count constant pls_integer := 14;
+   gc_recall_message_count constant pls_integer := 5;
 
    /**
     * @function format_error_message

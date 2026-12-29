@@ -12,6 +12,22 @@ create or replace package cb_agent as
    gc_signature_openai            constant varchar2(30) := 'OPENAI';
    gc_signature_openai_compatible constant varchar2(30) := 'OPENAI_COMPATIBLE';
 
+   /**
+    * @function extract_message_metadata
+    * @description Resolve explicit references in a new message using same-bot context.
+    * @param p_model_id Chat model configuration.
+    * @param p_bot_id Chatbot owning the conversation.
+    * @param p_role Speaker of the new message.
+    * @param p_message Original message text.
+    * @returns Flat JSON object or null for absent or unavailable references.
+    */
+   function extract_message_metadata (
+      p_model_id in number,
+      p_bot_id   in number,
+      p_role     in varchar2,
+      p_message  in clob
+   ) return clob;
+
    -- Fallback when neither the caller nor the model supplies a token limit.
    gc_openai_max_tokens constant number := 10000;
 
@@ -21,7 +37,7 @@ create or replace package cb_agent as
     * @param p_model_id AI model configuration ID from cb_ai_models.
     * @param p_bot_id Chatbot identifier from cb_chatbots.
     * @param p_current_message_id Current saved user-message row from cb_chatbot_conversations.
-    * @param p_recall_message_count Number of older summarized messages to recall through conversation memory. Default: 14.
+    * @param p_recall_message_count Number of older summarized messages to recall through conversation memory. Default: 5 matches before adding neighbors.
     * @param p_max_tokens Optional maximum response tokens. Overrides cb_ai_models.max_tokens; otherwise that value or 10000 is used.
     * @returns CLOB containing assistant text or provider response parse diagnostics.
     *          Complete message text remains CLOB throughout.

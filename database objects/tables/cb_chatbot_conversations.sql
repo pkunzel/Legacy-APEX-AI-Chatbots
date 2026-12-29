@@ -15,6 +15,7 @@ create table "CB_CHATBOT_CONVERSATIONS" (
    ,"DISPLAY" 'Role' ),
    "MESSAGE"         clob not null
       annotations ( "DESCRIPTION" 'Message text stored for the conversation.',"DISPLAY" 'Message' ),
+   "MESSAGE_METADATA" clob constraint cb_conv_metadata_json check (message_metadata is json strict with unique keys),
    "MESSAGE_EMBEDDING" vector(384, float32)
       annotations ( "DESCRIPTION" 'Embedding associated with the message for conversation memory recall.',"DISPLAY" 'Message Embedding' ),
    "IMAGE_SEARCH_TERM" varchar2(300 char)

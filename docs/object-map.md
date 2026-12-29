@@ -10,7 +10,7 @@ bodies, and triggers. No provider type hierarchy is installed.
 | `CB_CONFIG` | `tables/cb_config.sql` | Image visibility/avatar settings. |
 | `CB_AI_MODELS` | `tables/cb_ai_models.sql` | Endpoint, credential, model, signature, token limit, selector settings. |
 | `CB_CHATBOTS` | `tables/cb_chatbots.sql` | Bot definition, prompts, summary, display image, image model. |
-| `CB_CHATBOT_CONVERSATIONS` | `tables/cb_chatbot_conversations.sql` | CLOB messages, roles, vectors, summary flags/dates, image metadata. |
+| `CB_CHATBOT_CONVERSATIONS` | `tables/cb_chatbot_conversations.sql` | CLOB messages, JSON references, roles, vectors, summary flags/dates, image metadata. |
 | `CB_CHATBOT_IMAGES` | `tables/cb_chatbot_images.sql` | Bot-owned images and embedded definitions. |
 | `CB_CHATBOT_ARCHIVES` | `tables/cb_chatbot_archives.sql` | Transcript JSON and bot/prompt/summary snapshots. |
 | `CB_LOGS` | `tables/cb_logs.sql` | Caller-transaction diagnostics; retained keyless POC design. |
@@ -28,12 +28,12 @@ Each has `packages/<name>.sql` and `package bodies/<name>.plb`.
 | `CB_CONVERSATION` | Submit/regenerate, automatic summary, archive, clear, image lookup. |
 
 Model loading, the request helper, and utility context parsing/JSON-key constants remain private. JSON append helpers return
-arrays; callers assign them. Recall default remains 14. HTTP takes URL,
+arrays; callers assign them. Recall defaults to five matches plus neighbors. HTTP takes URL,
 Authorization value, and request CLOB.
 
 ## Triggers and installation
 
-`triggers/cb_chatbot_conversations_biu.sql` embeds inserted/changed messages;
+`triggers/cb_chatbot_conversations_biu.sql` embeds text and metadata on insert or changes to either field;
 summary flag updates do not re-embed. `triggers/cb_chatbot_images_biu.sql` embeds
 image definitions.
 

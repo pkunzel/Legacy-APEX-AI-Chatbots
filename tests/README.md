@@ -8,7 +8,7 @@ They never call a network service or use production credentials.
 ## Offline source checks
 
 Run `tests/source-checks.py` with a Python 3 interpreter from any directory.
-It checks retained signatures, absent obsolete references, all three direct
+It checks retained signatures, absent obsolete references, all four direct
 generation paths, transaction ownership, preserved lifecycle/memory behavior,
 private routine callers, context API boundaries, installer paths/guards,
 regression scenarios, and documentation links.
@@ -73,7 +73,7 @@ scenario was removed.
 - Signature aliases, unsupported/blank signatures before HTTP, and validation
   before a no-op summary. SQL NULL is blocked by the real table constraint;
   whitespace tests normalized NULL at the agent boundary.
-- Context order, historical attribution, default 14 recall, same-bot/summarized
+- Context order, historical attribution, five matches plus neighbors, metadata extraction and fallback, same-bot/summarized
   filtering, ID order, escaped speaker content, and unduplicated live history.
 - Long chat request/response persistence and complete summary transcript/append.
 - Independent image endpoint/model/key selection, complete assistant input,
